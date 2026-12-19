@@ -95,10 +95,11 @@ func TestEncryptor_EncryptFile_LargeFile(t *testing.T) {
 	encryptor := NewEncryptor(mock, nil)
 
 	progressCalls := 0
+	lastProgress := 0.0
 	progressCallback := func(progress float64) {
 		progressCalls++
-		assert.GreaterOrEqual(t, progress, 0.0)
-		assert.LessOrEqual(t, progress, 100.0)
+		assert.GreaterOrEqual(t, progress, lastProgress)
+		lastProgress = progress
 	}
 
 	ctx := context.Background()
@@ -107,6 +108,7 @@ func TestEncryptor_EncryptFile_LargeFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, encryptedKey)
 	assert.Greater(t, progressCalls, 0, "Progress callback should be called")
+	assert.Equal(t, 1.0, lastProgress, "Progress is a fraction that ends at 1")
 
 	// Verify encrypted file exists
 	encryptedData, err := os.ReadFile(destFile)

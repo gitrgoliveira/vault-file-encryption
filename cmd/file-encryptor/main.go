@@ -212,9 +212,9 @@ func runEncrypt(inputFile, outputFile, keyFile string, calculateChecksum bool, c
 	})
 
 	// Progress callback
-	progressCallback := func(progress float64) {
-		log.Info("Encryption progress", "file", inputFile, "progress", fmt.Sprintf("%.0f%%", progress))
-	}
+	progressCallback := crypto.NewProgressReporter(func(percent int) {
+		log.Info("Encryption progress", "file", inputFile, "progress", fmt.Sprintf("%d%%", percent))
+	})
 
 	// Create context for the operation
 	ctx := context.Background()
@@ -307,9 +307,9 @@ func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum bool) erro
 	})
 
 	// Progress callback
-	progressCallback := func(progress float64) {
-		log.Info("Decryption progress", "file", inputFile, "progress", fmt.Sprintf("%.0f%%", progress))
-	}
+	progressCallback := crypto.NewProgressReporter(func(percent int) {
+		log.Info("Decryption progress", "file", inputFile, "progress", fmt.Sprintf("%d%%", percent))
+	})
 
 	// Create context for the operation
 	ctx := context.Background()

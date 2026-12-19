@@ -15,13 +15,8 @@ type VaultClient interface {
 	DecryptDataKey(ciphertext string) (*vault.DataKey, error)
 }
 
-const (
-	// DefaultChunkSize for file operations: 1MB
-	DefaultChunkSize = 1024 * 1024
-
-	// ProgressReportInterval is the percentage interval for progress logging
-	ProgressReportInterval = 20.0
-)
+// DefaultChunkSize for file operations: 1MB
+const DefaultChunkSize = 1024 * 1024
 
 // EncryptorConfig holds configuration for the Encryptor
 type EncryptorConfig struct {
@@ -46,7 +41,8 @@ func NewEncryptor(vaultClient VaultClient, cfg *EncryptorConfig) *Encryptor {
 	}
 }
 
-// EncryptFile encrypts a file using envelope encryption and returns the encrypted data key
+// EncryptFile encrypts a file using envelope encryption and returns the encrypted data key.
+// progressCallback, if not nil, receives a fraction from 0 to 1: see NewProgressReporter.
 func (e *Encryptor) EncryptFile(ctx context.Context, sourcePath, destPath string, progressCallback func(float64)) (string, error) {
 	// Generate a new data encryption key from Vault
 	dataKey, err := e.vaultClient.GenerateDataKey()
@@ -95,7 +91,8 @@ func NewDecryptor(vaultClient VaultClient, cfg *EncryptorConfig) *Decryptor {
 	}
 }
 
-// DecryptFile decrypts a file using envelope encryption
+// DecryptFile decrypts a file using envelope encryption.
+// progressCallback, if not nil, receives a fraction from 0 to 1: see NewProgressReporter.
 func (d *Decryptor) DecryptFile(ctx context.Context, encryptedPath, keyPath, destPath string, progressCallback func(float64)) error {
 	// Read encrypted data key from file
 	encryptedKeyData, err := os.ReadFile(keyPath) // #nosec G304 - intentional file encryption tool
