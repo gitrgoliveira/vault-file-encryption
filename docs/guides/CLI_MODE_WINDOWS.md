@@ -79,6 +79,7 @@ Decrypts a single file that was encrypted with Vault Transit Engine.
 - `-k, --key`: Key file (required)
 - `-o, --output`: Output decrypted file (required)
 - `--verify-checksum`: Verify SHA256 checksum if available
+- `--delete-on-failure`: Delete the output file if decryption or checksum verification fails (default: keep it)
 - `-c, --config`: Configuration file for Vault settings (default: config.hcl)
 - `-l, --log-level`: Log level
 - `-o, --log-output`: Log output
@@ -91,6 +92,9 @@ Decrypts a single file that was encrypted with Vault Transit Engine.
 
 # Decrypt with checksum verification
 .\file-encryptor.exe decrypt -i document.docx.enc -k document.docx.key -o document.docx --verify-checksum
+
+# Delete the output file if decryption or verification fails
+.\file-encryptor.exe decrypt -i document.docx.enc -k document.docx.key -o document.docx --verify-checksum --delete-on-failure
 
 # Decrypt with debug logging
 .\file-encryptor.exe decrypt -i file.bin.enc -k file.bin.key -o file.bin -l debug
@@ -254,15 +258,28 @@ For large files, progress is logged every 20%:
 
 ```
 2025-11-05T10:30:45Z [INFO] Encrypting file input=largefile.bin output=largefile.bin.enc
-2025-11-05T10:30:46Z [INFO] Encryption progress percent=20
-2025-11-05T10:30:47Z [INFO] Encryption progress percent=40
-2025-11-05T10:30:48Z [INFO] Encryption progress percent=60
-2025-11-05T10:30:49Z [INFO] Encryption progress percent=80
-2025-11-05T10:30:50Z [INFO] Encryption progress percent=100
+2025-11-05T10:30:46Z [INFO] Encryption progress file=largefile.bin progress=20%
+2025-11-05T10:30:47Z [INFO] Encryption progress file=largefile.bin progress=40%
+2025-11-05T10:30:48Z [INFO] Encryption progress file=largefile.bin progress=60%
+2025-11-05T10:30:49Z [INFO] Encryption progress file=largefile.bin progress=80%
+2025-11-05T10:30:50Z [INFO] Encryption progress file=largefile.bin progress=100%
 2025-11-05T10:30:50Z [INFO] File encrypted successfully input=largefile.bin output=largefile.bin.enc
 ```
 
 ## Error Handling
+
+### Failed Decryption
+
+`decrypt` writes each chunk to the output path as soon as it is authenticated, and exits with status 1 if anything fails. By default, a failed decrypt leaves its output file in place. After a tampered or damaged input, that file holds the part that was decrypted before the failure. After a checksum mismatch, it holds the whole decrypted file. Check the exit status before you use the output, or add `--delete-on-failure` to have it deleted:
+
+```powershell
+.\file-encryptor.exe decrypt -i document.docx.enc -k document.docx.key -o document.docx --verify-checksum --delete-on-failure
+```
+
+- A file that was already at the output path is overwritten as soon as decryption starts, with or without the flag. If the command fails before that, for example because Vault can't be reached, the existing file isn't touched or deleted.
+- If the process is killed or interrupted, a partial file can remain even with the flag.
+- Output that isn't a regular file, such as a pipe, is never deleted.
+- The flag applies to the `decrypt` command only. `watch` mode keeps the output of a failed decryption.
 
 ### Common Errors and Solutions
 
@@ -291,7 +308,8 @@ Solution: Check Vault connectivity and ensure the transit key exists and you hav
 
 **Error**: `checksum verification failed`
 ```
-Solution: The decrypted file may be corrupted or tampered with
+Solution: The decrypted file does not match the saved .sha256 file. Check that both belong to the same original file.
+The decrypted file stays at the output path unless you use --delete-on-failure.
 ```
 
 ## Testing CLI Mode

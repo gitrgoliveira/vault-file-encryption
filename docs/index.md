@@ -282,7 +282,7 @@ Download the latest release for your platform from the [Releases](https://github
 
 - **Windows (64-bit)**: `file-encryptor-windows-amd64.exe`
 - **macOS (64-bit)**: `file-encryptor-darwin-amd64`
-- **Linux (64-bit)**: `file-encryptor-linux-amd64`
+- **Linux (64-bit)**: `file-encryptor-linux-amd64` (statically linked, so it also runs on Alpine and other systems without glibc)
 
 ### Build from Source
 
@@ -644,6 +644,13 @@ Global Flags:
 ```bash
 ./bin/file-encryptor decrypt -i file.dat.enc -k file.dat.key -o decrypted-file.dat --verify-checksum
 ```
+
+**Delete the output if decryption or checksum verification fails:**
+```bash
+./bin/file-encryptor decrypt -i file.dat.enc -k file.dat.key -o decrypted-file.dat --verify-checksum --delete-on-failure
+```
+
+By default, a failed decrypt leaves its output file in place. After a tampered or damaged input, that file holds the part that was decrypted before the failure. After a checksum mismatch, it holds the whole decrypted file. Check the exit status before you use the output, or add `--delete-on-failure` to have it deleted. See [Failed Decryption](guides/CLI_MODE.md#failed-decryption).
 
 **Re-wrap encryption keys to newer version:**
 ```bash
