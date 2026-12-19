@@ -23,7 +23,8 @@ build-all: build-linux build-darwin build-windows
 build-linux:
 	@echo "Building for Linux..."
 	@mkdir -p bin
-	GOOS=linux GOARCH=amd64 go build -trimpath ${LDFLAGS} -o bin/${BINARY_NAME}-linux-amd64 ./cmd/file-encryptor
+	# cgo off, so that the binary is static and also runs without glibc (Alpine)
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath ${LDFLAGS} -o bin/${BINARY_NAME}-linux-amd64 ./cmd/file-encryptor
 
 build-darwin:
 	@echo "Building for macOS..."
