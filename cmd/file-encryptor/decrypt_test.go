@@ -1,0 +1,120 @@
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// setupCLI points the commands at a fake Vault and encrypts a three-chunk file.
+// It returns the path of the original file.
+func setupCLI(t *testing.T) string {
+	t.Helper()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+			"plaintext":  base64.StdEncoding.EncodeToString(make([]byte, 32)),
+			"ciphertext": "vault:v1:test",
+		}})
+	}))
+	t.Cleanup(server.Close)
+
+	dir := t.TempDir()
+	oldConfig, oldOutput := configFile, logOutput
+	t.Cleanup(func() { configFile, logOutput = oldConfig, oldOutput })
+	configFile = filepath.Join(dir, "config.hcl")
+	logOutput = filepath.Join(dir, "test.log")
+
+	require.NoError(t, os.WriteFile(configFile, fmt.Appendf(nil, `
+vault {
+  agent_address = %q
+  transit_mount = "transit"
+  key_name      = "test"
+}
+encryption {
+  source_dir           = "unused"
+  dest_dir             = "unused"
+  source_file_behavior = "keep"
+}
+queue {
+  state_path = "unused"
+}
+logging {
+  level = "info"
+}
+`, server.URL), 0600))
+
+	source := filepath.Join(dir, "data.bin")
+	require.NoError(t, os.WriteFile(source, make([]byte, 3<<20), 0600))
+	require.NoError(t, runEncrypt(source, source+".enc", source+".key", true, "1MB"))
+	return source
+}
+
+func TestRunDecrypt_FailureOutput(t *testing.T) {
+	failures := map[string]struct {
+		breakInput func(t *testing.T, source string)
+		wantError  string
+		wantKept   int64
+	}{
+		"tampered file": {
+			breakInput: func(t *testing.T, source string) {
+				f, err := os.OpenFile(source+".enc", os.O_WRONLY, 0)
+				require.NoError(t, err)
+				_, err = f.WriteAt([]byte("tampered"), 1<<20+1000)
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+			},
+			wantError: "authentication failed",
+			wantKept:  1_000_000, // the first chunk: "1MB" is decimal
+		},
+		"checksum mismatch": {
+			breakInput: func(t *testing.T, source string) {
+				require.NoError(t, os.WriteFile(source+".sha256", []byte(strings.Repeat("0", 64)), 0600))
+			},
+			wantError: "checksum verification failed",
+			wantKept:  3 << 20,
+		},
+	}
+
+	for name, tt := range failures {
+		t.Run(name, func(t *testing.T) {
+			source := setupCLI(t)
+			tt.breakInput(t, source)
+			output := source + ".out"
+
+			err := runDecrypt(source+".enc", source+".key", output, true, true)
+			require.ErrorContains(t, err, tt.wantError)
+			assert.NoFileExists(t, output, "--delete-on-failure deletes the output")
+
+			err = runDecrypt(source+".enc", source+".key", output, true, false)
+			require.ErrorContains(t, err, tt.wantError)
+			info, err := os.Stat(output)
+			require.NoError(t, err, "without the flag the output stays")
+			assert.Equal(t, tt.wantKept, info.Size())
+		})
+	}
+}
+
+func TestRunDecrypt_SuccessKeepsOutput(t *testing.T) {
+	source := setupCLI(t)
+	require.NoError(t, runDecrypt(source+".enc", source+".key", source+".out", true, true))
+
+	want, err := os.ReadFile(source)
+	require.NoError(t, err)
+	got, err := os.ReadFile(source + ".out")
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+
+	log, err := os.ReadFile(logOutput)
+	require.NoError(t, err)
+	assert.Equal(t, 2, strings.Count(string(log), "100%"), "encrypt and decrypt each log completion once")
+}

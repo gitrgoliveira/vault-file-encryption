@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -106,10 +107,11 @@ func encryptCmd() *cobra.Command {
 // decryptCmd decrypts a single file
 func decryptCmd() *cobra.Command {
 	var (
-		inputFile      string
-		keyFile        string
-		outputFile     string
-		verifyChecksum bool
+		inputFile       string
+		keyFile         string
+		outputFile      string
+		verifyChecksum  bool
+		deleteOnFailure bool
 	)
 
 	cmd := &cobra.Command{
@@ -120,9 +122,12 @@ func decryptCmd() *cobra.Command {
   file-encryptor decrypt -i data.txt.enc -k data.txt.key -o data.txt
   
   # Decrypt with checksum verification
-  file-encryptor decrypt -i data.txt.enc -k data.txt.key -o data.txt --verify-checksum`,
+  file-encryptor decrypt -i data.txt.enc -k data.txt.key -o data.txt --verify-checksum
+  
+  # Delete the output file if decryption or checksum verification fails
+  file-encryptor decrypt -i data.txt.enc -k data.txt.key -o data.txt --verify-checksum --delete-on-failure`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDecrypt(inputFile, keyFile, outputFile, verifyChecksum)
+			return runDecrypt(inputFile, keyFile, outputFile, verifyChecksum, deleteOnFailure)
 		},
 	}
 
@@ -130,6 +135,7 @@ func decryptCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&keyFile, "key", "k", "", "Key file (required)")
 	cmd.Flags().StringVarP(&outputFile, "output", "o", "", "Output decrypted file (required)")
 	cmd.Flags().BoolVar(&verifyChecksum, "verify-checksum", false, "Verify SHA256 checksum if available")
+	cmd.Flags().BoolVar(&deleteOnFailure, "delete-on-failure", false, "Delete the output file if decryption or checksum verification fails")
 
 	_ = cmd.MarkFlagRequired("input")
 	_ = cmd.MarkFlagRequired("key")
@@ -212,9 +218,9 @@ func runEncrypt(inputFile, outputFile, keyFile string, calculateChecksum bool, c
 	})
 
 	// Progress callback
-	progressCallback := func(progress float64) {
-		log.Info("Encryption progress", "file", inputFile, "progress", fmt.Sprintf("%.0f%%", progress))
-	}
+	progressCallback := crypto.NewProgressReporter(func(percent int) {
+		log.Info("Encryption progress", "file", inputFile, "progress", fmt.Sprintf("%d%%", percent))
+	})
 
 	// Create context for the operation
 	ctx := context.Background()
@@ -260,7 +266,7 @@ func runEncrypt(inputFile, outputFile, keyFile string, calculateChecksum bool, c
 	return nil
 }
 
-func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum bool) error {
+func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum, deleteOnFailure bool) error {
 	// Initialize logger (use flags, not config file)
 	log, err := logger.New(logLevel, logOutput)
 	if err != nil {
@@ -303,13 +309,14 @@ func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum bool) erro
 
 	// Create decryptor with config chunk size
 	decryptor := crypto.NewDecryptor(vaultClient, &crypto.EncryptorConfig{
-		ChunkSize: cfg.Encryption.ChunkSize,
+		ChunkSize:       cfg.Encryption.ChunkSize,
+		DeleteOnFailure: deleteOnFailure,
 	})
 
 	// Progress callback
-	progressCallback := func(progress float64) {
-		log.Info("Decryption progress", "file", inputFile, "progress", fmt.Sprintf("%.0f%%", progress))
-	}
+	progressCallback := crypto.NewProgressReporter(func(percent int) {
+		log.Info("Decryption progress", "file", inputFile, "progress", fmt.Sprintf("%d%%", percent))
+	})
 
 	// Create context for the operation
 	ctx := context.Background()
@@ -321,31 +328,11 @@ func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum bool) erro
 
 	// Verify checksum if requested
 	if verifyChecksum {
-		// Derive checksum path from original filename (remove .enc extension)
-		originalFile := strings.TrimSuffix(inputFile, ".enc")
-		checksumPath := originalFile + ".sha256"
-
-		// Check if checksum file exists
-		if _, err := os.Stat(checksumPath); err == nil {
-			log.Info("Verifying checksum", "checksum_file", checksumPath)
-
-			expectedChecksum, err := crypto.LoadChecksum(checksumPath)
-			if err != nil {
-				return fmt.Errorf("failed to load checksum: %w", err)
+		if err := verifyOutputChecksum(log, inputFile, outputFile); err != nil {
+			if deleteOnFailure {
+				return errors.Join(err, crypto.DeleteOutput(outputFile))
 			}
-
-			valid, err := crypto.VerifyChecksum(outputFile, expectedChecksum)
-			if err != nil {
-				return fmt.Errorf("failed to verify checksum: %w", err)
-			}
-
-			if !valid {
-				return fmt.Errorf("checksum verification failed")
-			}
-
-			log.Info("Checksum verification passed")
-		} else {
-			log.Info("Checksum file not found, skipping verification", "checksum_file", checksumPath)
+			return err
 		}
 	}
 
@@ -354,5 +341,38 @@ func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum bool) erro
 		"key_file", keyFile,
 		"output", outputFile)
 
+	return nil
+}
+
+// verifyOutputChecksum compares a decrypted file with the checksum saved when it
+// was encrypted. A missing checksum file is not an error.
+func verifyOutputChecksum(log logger.Logger, inputFile, outputFile string) error {
+	// Derive checksum path from original filename (remove .enc extension)
+	originalFile := strings.TrimSuffix(inputFile, ".enc")
+	checksumPath := originalFile + ".sha256"
+
+	// Check if checksum file exists
+	if _, err := os.Stat(checksumPath); err != nil {
+		log.Info("Checksum file not found, skipping verification", "checksum_file", checksumPath)
+		return nil
+	}
+
+	log.Info("Verifying checksum", "checksum_file", checksumPath)
+
+	expectedChecksum, err := crypto.LoadChecksum(checksumPath)
+	if err != nil {
+		return fmt.Errorf("failed to load checksum: %w", err)
+	}
+
+	valid, err := crypto.VerifyChecksum(outputFile, expectedChecksum)
+	if err != nil {
+		return fmt.Errorf("failed to verify checksum: %w", err)
+	}
+
+	if !valid {
+		return fmt.Errorf("checksum verification failed")
+	}
+
+	log.Info("Checksum verification passed")
 	return nil
 }

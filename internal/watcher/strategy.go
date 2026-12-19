@@ -54,15 +54,13 @@ func (s *EncryptStrategy) Process(ctx context.Context, item *model.Item) error {
 	}
 
 	// Progress callback
-	progressCallback := func(progress float64) {
-		if int(progress)%20 == 0 {
-			s.logger.Info("Encryption progress",
-				"id", item.ID,
-				"file", filepath.Base(item.SourcePath),
-				"progress", fmt.Sprintf("%.0f%%", progress),
-			)
-		}
-	}
+	progressCallback := crypto.NewProgressReporter(func(percent int) {
+		s.logger.Info("Encryption progress",
+			"id", item.ID,
+			"file", filepath.Base(item.SourcePath),
+			"progress", fmt.Sprintf("%d%%", percent),
+		)
+	})
 
 	// Encrypt file with context
 	encryptedKey, err := s.encryptor.EncryptFile(
@@ -102,15 +100,13 @@ func NewDecryptStrategy(dec *crypto.Decryptor, log logger.Logger, verifyChecksum
 // Process decrypts a file
 func (s *DecryptStrategy) Process(ctx context.Context, item *model.Item) error {
 	// Progress callback
-	progressCallback := func(progress float64) {
-		if int(progress)%20 == 0 {
-			s.logger.Info("Decryption progress",
-				"id", item.ID,
-				"file", filepath.Base(item.SourcePath),
-				"progress", fmt.Sprintf("%.0f%%", progress),
-			)
-		}
-	}
+	progressCallback := crypto.NewProgressReporter(func(percent int) {
+		s.logger.Info("Decryption progress",
+			"id", item.ID,
+			"file", filepath.Base(item.SourcePath),
+			"progress", fmt.Sprintf("%d%%", percent),
+		)
+	})
 
 	// Decrypt file with context
 	err := s.decryptor.DecryptFile(

@@ -1,9 +1,12 @@
 package crypto
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	fileencrypt "github.com/gitrgoliveira/go-fileencrypt"
 	"github.com/gitrgoliveira/vault-file-encryption/internal/vault"
@@ -15,17 +18,17 @@ type VaultClient interface {
 	DecryptDataKey(ciphertext string) (*vault.DataKey, error)
 }
 
-const (
-	// DefaultChunkSize for file operations: 1MB
-	DefaultChunkSize = 1024 * 1024
-
-	// ProgressReportInterval is the percentage interval for progress logging
-	ProgressReportInterval = 20.0
-)
+// DefaultChunkSize for file operations: 1MB
+const DefaultChunkSize = 1024 * 1024
 
 // EncryptorConfig holds configuration for the Encryptor
 type EncryptorConfig struct {
 	ChunkSize int // Chunk size in bytes
+
+	// DeleteOnFailure makes DecryptFile delete its output file if decryption
+	// fails. By default, the chunks decrypted before the failure stay there.
+	// Encryption ignores it.
+	DeleteOnFailure bool
 }
 
 // Encryptor handles file encryption using envelope encryption
@@ -46,7 +49,8 @@ func NewEncryptor(vaultClient VaultClient, cfg *EncryptorConfig) *Encryptor {
 	}
 }
 
-// EncryptFile encrypts a file using envelope encryption and returns the encrypted data key
+// EncryptFile encrypts a file using envelope encryption and returns the encrypted data key.
+// progressCallback, if not nil, receives a fraction from 0 to 1: see NewProgressReporter.
 func (e *Encryptor) EncryptFile(ctx context.Context, sourcePath, destPath string, progressCallback func(float64)) (string, error) {
 	// Generate a new data encryption key from Vault
 	dataKey, err := e.vaultClient.GenerateDataKey()
@@ -85,17 +89,22 @@ type Decryptor struct {
 
 // NewDecryptor creates a new Decryptor with the given configuration
 func NewDecryptor(vaultClient VaultClient, cfg *EncryptorConfig) *Decryptor {
-	if cfg == nil || cfg.ChunkSize == 0 {
-		cfg = &EncryptorConfig{ChunkSize: DefaultChunkSize}
+	config := EncryptorConfig{}
+	if cfg != nil {
+		config = *cfg
+	}
+	if config.ChunkSize == 0 {
+		config.ChunkSize = DefaultChunkSize
 	}
 
 	return &Decryptor{
 		vaultClient: vaultClient,
-		config:      cfg,
+		config:      &config,
 	}
 }
 
-// DecryptFile decrypts a file using envelope encryption
+// DecryptFile decrypts a file using envelope encryption.
+// progressCallback, if not nil, receives a fraction from 0 to 1: see NewProgressReporter.
 func (d *Decryptor) DecryptFile(ctx context.Context, encryptedPath, keyPath, destPath string, progressCallback func(float64)) error {
 	// Read encrypted data key from file
 	encryptedKeyData, err := os.ReadFile(keyPath) // #nosec G304 - intentional file encryption tool
@@ -124,9 +133,50 @@ func (d *Decryptor) DecryptFile(ctx context.Context, encryptedPath, keyPath, des
 		opts = append(opts, fileencrypt.WithProgress(progressCallback))
 	}
 
-	if err := fileencrypt.DecryptFile(ctx, encryptedPath, destPath, dataKey.Plaintext, opts...); err != nil {
-		return fmt.Errorf("failed to decrypt file: %w", err)
+	src, err := os.Open(encryptedPath) // #nosec G304 - intentional file encryption tool
+	if err != nil {
+		return fmt.Errorf("failed to open encrypted file: %w", err)
+	}
+	defer func() { _ = src.Close() }()
+
+	dest, err := os.Create(destPath) // #nosec G304 - intentional file encryption tool
+	if err != nil {
+		return fmt.Errorf("failed to create output file: %w", err)
 	}
 
+	// From here on the output file holds our data, so a failure may delete it.
+	err = fileencrypt.DecryptStream(ctx, bufio.NewReaderSize(src, d.config.ChunkSize), dest, dataKey.Plaintext, opts...)
+	if closeErr := dest.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		err = fmt.Errorf("failed to decrypt file: %w", err)
+		if d.config.DeleteOnFailure {
+			return errors.Join(err, DeleteOutput(destPath))
+		}
+		return err
+	}
+
+	return nil
+}
+
+// DeleteOutput deletes the output file of a failed decryption. It follows
+// symbolic links, so the data is deleted and not only the link to it. It leaves
+// anything that is not a regular file alone, such as a pipe or /dev/null.
+func DeleteOutput(path string) error {
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("failed to delete output file: %w", err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return fmt.Errorf("failed to delete output file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	if err := os.Remove(target); err != nil {
+		return fmt.Errorf("failed to delete output file: %w", err)
+	}
 	return nil
 }
