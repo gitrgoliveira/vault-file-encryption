@@ -3,7 +3,6 @@ package crypto
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,11 +23,6 @@ const DefaultChunkSize = 1024 * 1024
 // EncryptorConfig holds configuration for the Encryptor
 type EncryptorConfig struct {
 	ChunkSize int // Chunk size in bytes
-
-	// DeleteOnFailure makes DecryptFile delete its output file if decryption
-	// fails. By default, the chunks decrypted before the failure stay there.
-	// Encryption ignores it.
-	DeleteOnFailure bool
 }
 
 // Encryptor handles file encryption using envelope encryption
@@ -170,21 +164,28 @@ func (d *Decryptor) DecryptFile(ctx context.Context, encryptedPath, keyPath, des
 		return fmt.Errorf("failed to create output file: %w", err)
 	}
 
-	// From here on the output file holds our data, so a failure may delete it.
 	err = fileencrypt.DecryptStream(ctx, bufio.NewReaderSize(src, d.config.ChunkSize), dest, dataKey.Plaintext, opts...)
 	if closeErr := dest.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
-		err = fmt.Errorf("failed to decrypt file: %w", err)
-		if d.config.DeleteOnFailure {
-			return errors.Join(err, DeleteOutput(destPath))
-		}
-		return err
+		return &OutputOpenedError{Err: fmt.Errorf("failed to decrypt file: %w", err)}
 	}
 
 	return nil
 }
+
+// OutputOpenedError is the error DecryptFile returns when it fails after it has
+// opened the output file. That file holds the chunks decrypted before the failure,
+// and the caller may delete it: see DeleteOutput. An error that comes earlier
+// leaves the output file as it was, and is not this type.
+type OutputOpenedError struct {
+	Err error
+}
+
+func (e *OutputOpenedError) Error() string { return e.Err.Error() }
+
+func (e *OutputOpenedError) Unwrap() error { return e.Err }
 
 // DeleteOutput deletes the output file of a failed decryption. It follows
 // symbolic links, so the data is deleted and not only the link to it. It empties

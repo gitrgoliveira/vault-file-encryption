@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -45,31 +46,28 @@ func TestDecryptor_FailedDecryptOutput(t *testing.T) {
 		output := filepath.Join(t.TempDir(), "out.bin")
 		err := NewDecryptor(&mockVaultClient{}, nil).DecryptFile(context.Background(), encrypted, key, output, nil)
 		require.ErrorContains(t, err, "authentication failed")
+		assert.ErrorAs(t, err, new(*OutputOpenedError), "the caller may delete the output")
 
 		info, err := os.Stat(output)
 		require.NoError(t, err)
 		assert.Equal(t, int64(DefaultChunkSize), info.Size())
 	})
-
-	t.Run("deleted on request", func(t *testing.T) {
-		output := filepath.Join(t.TempDir(), "out.bin")
-		decryptor := NewDecryptor(&mockVaultClient{}, &EncryptorConfig{DeleteOnFailure: true})
-		err := decryptor.DecryptFile(context.Background(), encrypted, key, output, nil)
-		require.ErrorContains(t, err, "authentication failed")
-		assert.NoFileExists(t, output)
-	})
 }
 
-func TestDecryptor_DeleteOnFailure_KeepsUntouchedFile(t *testing.T) {
+func TestDecryptor_FailureBeforeOutputOpenedIsNotOutputOpenedError(t *testing.T) {
 	_, key := encryptForTest(t, []byte("content"))
 	output := filepath.Join(t.TempDir(), "out.bin")
 	require.NoError(t, os.WriteFile(output, []byte("earlier file"), 0600))
 
 	// These fail before the output file is opened
-	decryptor := NewDecryptor(&mockVaultClient{}, &EncryptorConfig{DeleteOnFailure: true})
+	decryptor := NewDecryptor(&mockVaultClient{}, nil)
 	missing := filepath.Join(t.TempDir(), "missing")
-	require.Error(t, decryptor.DecryptFile(context.Background(), missing, key, output, nil))
-	require.Error(t, decryptor.DecryptFile(context.Background(), missing, missing, output, nil))
+	err := decryptor.DecryptFile(context.Background(), missing, key, output, nil)
+	require.Error(t, err)
+	assert.False(t, errors.As(err, new(*OutputOpenedError)), "the output is not the caller's to delete")
+	err = decryptor.DecryptFile(context.Background(), missing, missing, output, nil)
+	require.Error(t, err)
+	assert.False(t, errors.As(err, new(*OutputOpenedError)), "the output is not the caller's to delete")
 
 	content, err := os.ReadFile(output)
 	require.NoError(t, err)
@@ -85,8 +83,9 @@ func TestDecryptor_WrongKeyLengthKeepsExistingOutput(t *testing.T) {
 	shortKey := &mockVaultClient{decryptKeyFunc: func(ciphertext string) (*vault.DataKey, error) {
 		return &vault.DataKey{Plaintext: make([]byte, 16), Ciphertext: ciphertext}, nil
 	}}
-	decryptor := NewDecryptor(shortKey, &EncryptorConfig{DeleteOnFailure: true})
-	require.ErrorContains(t, decryptor.DecryptFile(context.Background(), encrypted, key, output, nil), "invalid data key")
+	err := NewDecryptor(shortKey, nil).DecryptFile(context.Background(), encrypted, key, output, nil)
+	require.ErrorContains(t, err, "invalid data key")
+	assert.False(t, errors.As(err, new(*OutputOpenedError)), "the output is not the caller's to delete")
 
 	content, err := os.ReadFile(output)
 	require.NoError(t, err)
@@ -111,12 +110,12 @@ func TestDecryptor_OutputIsInputKeepsEncryptedFile(t *testing.T) {
 	}
 	for name, output := range outputs {
 		t.Run(name, func(t *testing.T) {
-			decryptor := NewDecryptor(&mockVaultClient{}, &EncryptorConfig{DeleteOnFailure: true})
-			err := decryptor.DecryptFile(context.Background(), encrypted, key, output(t), nil)
+			err := NewDecryptor(&mockVaultClient{}, nil).DecryptFile(context.Background(), encrypted, key, output(t), nil)
 			require.ErrorContains(t, err, "is the encrypted file")
+			assert.False(t, errors.As(err, new(*OutputOpenedError)), "the caller must not delete it")
 
 			after, err := os.ReadFile(encrypted)
-			require.NoError(t, err, "--delete-on-failure must not delete it")
+			require.NoError(t, err)
 			assert.Equal(t, before, after)
 		})
 	}
@@ -127,12 +126,12 @@ func TestDecryptor_OutputIsKeyKeepsKeyFile(t *testing.T) {
 	before, err := os.ReadFile(key)
 	require.NoError(t, err)
 
-	decryptor := NewDecryptor(&mockVaultClient{}, &EncryptorConfig{DeleteOnFailure: true})
-	err = decryptor.DecryptFile(context.Background(), encrypted, key, key, nil)
+	err = NewDecryptor(&mockVaultClient{}, nil).DecryptFile(context.Background(), encrypted, key, key, nil)
 	require.ErrorContains(t, err, "is the key file")
+	assert.False(t, errors.As(err, new(*OutputOpenedError)), "the caller must not delete it")
 
 	after, err := os.ReadFile(key)
-	require.NoError(t, err, "--delete-on-failure must not delete it")
+	require.NoError(t, err)
 	assert.Equal(t, before, after)
 }
 

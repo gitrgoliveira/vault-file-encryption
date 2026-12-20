@@ -120,6 +120,27 @@ func TestRunDecrypt_FailureOutput(t *testing.T) {
 	}
 }
 
+func TestRunDecrypt_DeleteOnFailureKeepsFilesDecryptNeverWrote(t *testing.T) {
+	source := setupCLI(t)
+	encrypted, err := os.ReadFile(source + ".enc")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(source+".out", []byte("earlier file"), 0600))
+
+	// A missing key file fails before the output is opened
+	err = runDecrypt(source+".enc", source+".nokey", source+".out", false, true)
+	require.Error(t, err)
+	content, err := os.ReadFile(source + ".out")
+	require.NoError(t, err, "the earlier output is not decrypt's to delete")
+	assert.Equal(t, "earlier file", string(content))
+
+	// So does an output that is the encrypted file
+	err = runDecrypt(source+".enc", source+".key", source+".enc", false, true)
+	require.ErrorContains(t, err, "is the encrypted file")
+	after, err := os.ReadFile(source + ".enc")
+	require.NoError(t, err)
+	assert.Equal(t, encrypted, after)
+}
+
 func TestRunDecrypt_VerifyChecksumNeedsReadableOutput(t *testing.T) {
 	outputs := map[string]struct {
 		prepare   func(t *testing.T, output string)
@@ -179,6 +200,20 @@ func TestRunDecrypt_VerifyChecksumNeedsReadableOutput(t *testing.T) {
 		after, err := os.ReadFile(source + ".sha256")
 		require.NoError(t, err, "nothing was decrypted, so nothing is deleted")
 		assert.Equal(t, before, after)
+	})
+
+	t.Run("output is where a missing checksum file would be", func(t *testing.T) {
+		source := setupCLI(t)
+		require.NoError(t, os.Remove(source+".sha256"))
+
+		// There is nothing to verify against: the output must not become the checksum file
+		require.NoError(t, runDecrypt(source+".enc", source+".key", source+".sha256", true, true))
+
+		want, err := os.ReadFile(source)
+		require.NoError(t, err)
+		got, err := os.ReadFile(source + ".sha256")
+		require.NoError(t, err, "the decrypted output stays")
+		assert.Equal(t, want, got)
 	})
 
 	t.Run("checksum file that cannot be checked", func(t *testing.T) {
