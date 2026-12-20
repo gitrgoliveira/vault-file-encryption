@@ -164,16 +164,18 @@ func (d *Decryptor) DecryptFile(ctx context.Context, encryptedPath, keyPath, des
 // symbolic links, so the data is deleted and not only the link to it. It leaves
 // anything that is not a regular file alone, such as a pipe or /dev/null.
 func DeleteOutput(path string) error {
-	target, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return fmt.Errorf("failed to delete output file: %w", err)
-	}
-	info, err := os.Stat(target)
+	// Check the kind first: on Linux a pipe such as /dev/stdout is a link to
+	// "pipe:[N]", which EvalSymlinks cannot resolve.
+	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("failed to delete output file: %w", err)
 	}
 	if !info.Mode().IsRegular() {
 		return nil
+	}
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("failed to delete output file: %w", err)
 	}
 	if err := os.Remove(target); err != nil {
 		return fmt.Errorf("failed to delete output file: %w", err)

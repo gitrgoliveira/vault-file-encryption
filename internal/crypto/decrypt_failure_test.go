@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -89,6 +90,18 @@ func TestDeleteOutput_SymlinkAndDevice(t *testing.T) {
 	require.NoError(t, DeleteOutput(os.DevNull))
 	_, err := os.Stat(os.DevNull)
 	assert.NoError(t, err)
+}
+
+func TestDeleteOutput_LeavesPipeAlone(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs /proc/self/fd, where a pipe is a link to pipe:[N]")
+	}
+
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
+
+	require.NoError(t, DeleteOutput(fmt.Sprintf("/proc/self/fd/%d", w.Fd())))
 }
 
 func TestDecryptor_FullDiskIsAnError(t *testing.T) {
