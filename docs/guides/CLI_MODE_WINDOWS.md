@@ -280,9 +280,10 @@ For large files, progress is logged every 20%:
 - If the process is killed or interrupted, a partial file can remain even with the flag.
 - Output that isn't a regular file, such as a pipe, is never deleted.
 - If the output path is a symbolic link, the file it points to is deleted and the link stays behind, dangling.
-- `decrypt` refuses to use the encrypted input file as its output, so the input is never emptied or deleted.
+- `decrypt` refuses to use the encrypted input file or the key file as its output, so neither is ever emptied or deleted. With `--verify-checksum` it refuses the `.sha256` file too.
 - `--verify-checksum` needs an output file it can read back. It fails before anything is decrypted for output that isn't a regular file.
 - The flag applies to the `decrypt` command only. `watch` mode keeps the output of a failed decryption.
+- `watch` mode with checksum verification is as strict as `decrypt --verify-checksum`. A file without a `.sha256` file is accepted, but one whose `.sha256` file can't be read or checked, is empty or does not hold only the hex digest fails, the same as a mismatch.
 
 ### Common Errors and Solutions
 

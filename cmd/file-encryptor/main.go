@@ -286,7 +286,7 @@ func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum, deleteOnF
 
 	// Fail before decrypting, not after: the output would be wrong to keep or delete
 	if verifyChecksum {
-		if err := checkOutputReadable(outputFile); err != nil {
+		if err := checkChecksumOutput(checksumFilePath(inputFile), outputFile); err != nil {
 			return err
 		}
 	}
@@ -351,23 +351,43 @@ func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum, deleteOnF
 	return nil
 }
 
-// checkOutputReadable fails for an output path that the checksum check couldn't
-// read back once decrypt had written it: anything that isn't a regular file, such
-// as a pipe, and a file that can't be opened for reading, such as /dev/stdout on
-// macOS when the shell opened stdout write-only. A path that doesn't exist yet is
-// fine: decrypt creates it.
-func checkOutputReadable(path string) error {
-	info, err := os.Stat(path)
+// checksumFilePath returns the checksum file saved when inputFile was encrypted:
+// the original file name, without the .enc extension, plus .sha256.
+func checksumFilePath(inputFile string) string {
+	return strings.TrimSuffix(inputFile, ".enc") + ".sha256"
+}
+
+// checkChecksumOutput fails for an output path that decrypt would damage or that
+// the checksum check couldn't read back. It checks nothing when there is no
+// checksum file, as the verification is skipped then.
+//
+// The output must not be the checksum file, which decrypt would overwrite. It must
+// be a regular file that can be opened for reading, so a pipe fails, and so does
+// /dev/stdout on macOS when the shell opened stdout write-only. A path that
+// doesn't exist yet is fine: decrypt creates it.
+func checkChecksumOutput(checksumPath, outputPath string) error {
+	checksumInfo, err := os.Stat(checksumPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to check checksum file: %w", err)
+	}
+
+	info, err := os.Stat(outputPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("--verify-checksum needs an output file that can be read back: %w", err)
 	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("--verify-checksum needs an output file that can be read back, but %s is not a regular file", path)
+	if os.SameFile(checksumInfo, info) {
+		return fmt.Errorf("output file %s is the checksum file", outputPath)
 	}
-	f, err := os.Open(path) // #nosec G304 - the output path chosen by the user
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("--verify-checksum needs an output file that can be read back, but %s is not a regular file", outputPath)
+	}
+	f, err := os.Open(outputPath) // #nosec G304 - the output path chosen by the user
 	if err != nil {
 		return fmt.Errorf("--verify-checksum needs an output file that can be read back: %w", err)
 	}
@@ -378,9 +398,7 @@ func checkOutputReadable(path string) error {
 // was encrypted. A missing checksum file is not an error, but one that can't be
 // read, is empty or does not hold a hex digest is.
 func verifyOutputChecksum(log logger.Logger, inputFile, outputFile string) error {
-	// Derive checksum path from original filename (remove .enc extension)
-	originalFile := strings.TrimSuffix(inputFile, ".enc")
-	checksumPath := originalFile + ".sha256"
+	checksumPath := checksumFilePath(inputFile)
 
 	found, err := crypto.VerifyChecksumFile(outputFile, checksumPath)
 	if err != nil {

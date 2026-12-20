@@ -99,18 +99,6 @@ func TestRunDecrypt_FailureOutput(t *testing.T) {
 			wantError: "invalid hex checksum",
 			wantKept:  3 << 20,
 		},
-		"checksum file that cannot be checked": {
-			breakInput: func(t *testing.T, source string) {
-				if runtime.GOOS == "windows" {
-					t.Skip("symbolic links need extra rights on Windows")
-				}
-				// A link to itself: os.Stat fails, but not with "does not exist"
-				require.NoError(t, os.Remove(source+".sha256"))
-				require.NoError(t, os.Symlink(source+".sha256", source+".sha256"))
-			},
-			wantError: "failed to check checksum file",
-			wantKept:  3 << 20,
-		},
 	}
 
 	for name, tt := range failures {
@@ -173,6 +161,39 @@ func TestRunDecrypt_VerifyChecksumNeedsReadableOutput(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("no checksum file", func(t *testing.T) {
+		source := setupCLI(t)
+		require.NoError(t, os.Remove(source+".sha256"))
+		require.NoError(t, runDecrypt(source+".enc", source+".key", os.DevNull, true, true))
+	})
+
+	t.Run("output is the checksum file", func(t *testing.T) {
+		source := setupCLI(t)
+		before, err := os.ReadFile(source + ".sha256")
+		require.NoError(t, err)
+
+		err = runDecrypt(source+".enc", source+".key", source+".sha256", true, true)
+		require.ErrorContains(t, err, "is the checksum file")
+
+		after, err := os.ReadFile(source + ".sha256")
+		require.NoError(t, err, "nothing was decrypted, so nothing is deleted")
+		assert.Equal(t, before, after)
+	})
+
+	t.Run("checksum file that cannot be checked", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symbolic links need extra rights on Windows")
+		}
+		source := setupCLI(t)
+		// A link to itself: os.Stat fails, but not with "does not exist"
+		require.NoError(t, os.Remove(source+".sha256"))
+		require.NoError(t, os.Symlink(source+".sha256", source+".sha256"))
+
+		err := runDecrypt(source+".enc", source+".key", source+".out", true, true)
+		require.ErrorContains(t, err, "failed to check checksum file")
+		assert.NoFileExists(t, source+".out", "it fails before decrypting")
+	})
 
 	t.Run("not requested", func(t *testing.T) {
 		source := setupCLI(t)

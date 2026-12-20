@@ -122,6 +122,20 @@ func TestDecryptor_OutputIsInputKeepsEncryptedFile(t *testing.T) {
 	}
 }
 
+func TestDecryptor_OutputIsKeyKeepsKeyFile(t *testing.T) {
+	encrypted, key := encryptForTest(t, []byte("content"))
+	before, err := os.ReadFile(key)
+	require.NoError(t, err)
+
+	decryptor := NewDecryptor(&mockVaultClient{}, &EncryptorConfig{DeleteOnFailure: true})
+	err = decryptor.DecryptFile(context.Background(), encrypted, key, key, nil)
+	require.ErrorContains(t, err, "is the key file")
+
+	after, err := os.ReadFile(key)
+	require.NoError(t, err, "--delete-on-failure must not delete it")
+	assert.Equal(t, before, after)
+}
+
 func TestDeleteOutput_SymlinkAndDevice(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symbolic links and /dev/null are Unix features here")

@@ -145,13 +145,23 @@ func (d *Decryptor) DecryptFile(ctx context.Context, encryptedPath, keyPath, des
 	}
 	defer func() { _ = src.Close() }()
 
-	// Opening the output below empties it, which would destroy the encrypted file.
+	// Opening the output below empties it, which would destroy the encrypted file
+	// or the key file, and with it the only way to decrypt the data.
 	srcInfo, err := src.Stat()
 	if err != nil {
 		return fmt.Errorf("failed to read encrypted file: %w", err)
 	}
-	if destInfo, err := os.Stat(destPath); err == nil && os.SameFile(srcInfo, destInfo) {
-		return fmt.Errorf("output file %s is the encrypted file", destPath)
+	keyInfo, err := os.Stat(keyPath)
+	if err != nil {
+		return fmt.Errorf("failed to read key file: %w", err)
+	}
+	if destInfo, err := os.Stat(destPath); err == nil {
+		if os.SameFile(srcInfo, destInfo) {
+			return fmt.Errorf("output file %s is the encrypted file", destPath)
+		}
+		if os.SameFile(keyInfo, destInfo) {
+			return fmt.Errorf("output file %s is the key file", destPath)
+		}
 	}
 
 	// Write-only, so that -o /dev/stdout works when the shell opened stdout write-only
