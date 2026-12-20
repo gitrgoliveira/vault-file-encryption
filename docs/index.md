@@ -650,7 +650,7 @@ Global Flags:
 ./bin/file-encryptor decrypt -i file.dat.enc -k file.dat.key -o decrypted-file.dat --verify-checksum --delete-on-failure
 ```
 
-By default, a failed decrypt leaves its output file in place. After a tampered or damaged input, that file holds the part that was decrypted before the failure. After a checksum mismatch, or when the `.sha256` file is unreadable or empty, it holds the whole decrypted file. Check the exit status before you use the output, or add `--delete-on-failure` to have it deleted. See [Failed Decryption](guides/CLI_MODE.md#failed-decryption).
+By default, a failed decrypt leaves its output file in place. After a tampered or damaged input, that file holds the part that was decrypted before the failure. After a checksum mismatch, or when the `.sha256` file is unreadable, empty or does not hold only the hex digest, it holds the whole decrypted file. Check the exit status before you use the output, or add `--delete-on-failure` to have it deleted. See [Failed Decryption](guides/CLI_MODE.md#failed-decryption).
 
 **Re-wrap encryption keys to newer version:**
 ```bash

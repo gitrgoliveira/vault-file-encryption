@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/gitrgoliveira/vault-file-encryption/internal/vault"
 )
 
 // encryptForTest encrypts content and returns the encrypted file and key paths.
@@ -74,6 +76,23 @@ func TestDecryptor_DeleteOnFailure_KeepsUntouchedFile(t *testing.T) {
 	assert.Equal(t, "earlier file", string(content))
 }
 
+func TestDecryptor_WrongKeyLengthKeepsExistingOutput(t *testing.T) {
+	_, key := encryptForTest(t, []byte("content"))
+	encrypted := key[:len(key)-len(".key")] + ".enc"
+	output := filepath.Join(t.TempDir(), "out.bin")
+	require.NoError(t, os.WriteFile(output, []byte("earlier file"), 0600))
+
+	shortKey := &mockVaultClient{decryptKeyFunc: func(ciphertext string) (*vault.DataKey, error) {
+		return &vault.DataKey{Plaintext: make([]byte, 16), Ciphertext: ciphertext}, nil
+	}}
+	decryptor := NewDecryptor(shortKey, &EncryptorConfig{DeleteOnFailure: true})
+	require.ErrorContains(t, decryptor.DecryptFile(context.Background(), encrypted, key, output, nil), "invalid data key")
+
+	content, err := os.ReadFile(output)
+	require.NoError(t, err)
+	assert.Equal(t, "earlier file", string(content))
+}
+
 func TestDeleteOutput_SymlinkAndDevice(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symbolic links and /dev/null are Unix features here")
@@ -126,6 +145,27 @@ func TestDeleteOutput_EmptiesFileBehindDevFd(t *testing.T) {
 	} else {
 		assert.ErrorIs(t, err, os.ErrNotExist)
 	}
+}
+
+func TestDecryptor_WritesToWriteOnlyDescriptor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs /dev/fd")
+	}
+
+	// -o /dev/stdout with stdout redirected by the shell: opened write-only.
+	// macOS refuses to reopen such a descriptor for reading and writing.
+	encrypted, key := encryptForTest(t, []byte("content"))
+	path := filepath.Join(t.TempDir(), "out.bin")
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0600)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+
+	err = NewDecryptor(&mockVaultClient{}, nil).DecryptFile(context.Background(), encrypted, key, fmt.Sprintf("/dev/fd/%d", f.Fd()), nil)
+	require.NoError(t, err)
+
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "content", string(content))
 }
 
 func TestDecryptor_FullDiskIsAnError(t *testing.T) {

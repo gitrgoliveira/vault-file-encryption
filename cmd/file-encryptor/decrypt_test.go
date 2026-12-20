@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -88,6 +89,26 @@ func TestRunDecrypt_FailureOutput(t *testing.T) {
 				require.NoError(t, os.WriteFile(source+".sha256", nil, 0600))
 			},
 			wantError: "is empty",
+			wantKept:  3 << 20,
+		},
+		"malformed checksum file": {
+			breakInput: func(t *testing.T, source string) {
+				// The sha256sum format: the digest, then the file name
+				require.NoError(t, os.WriteFile(source+".sha256", []byte(strings.Repeat("0", 64)+"  data.bin\n"), 0600))
+			},
+			wantError: "invalid hex checksum",
+			wantKept:  3 << 20,
+		},
+		"checksum file that cannot be checked": {
+			breakInput: func(t *testing.T, source string) {
+				if runtime.GOOS == "windows" {
+					t.Skip("symbolic links need extra rights on Windows")
+				}
+				// A link to itself: os.Stat fails, but not with "does not exist"
+				require.NoError(t, os.Remove(source+".sha256"))
+				require.NoError(t, os.Symlink(source+".sha256", source+".sha256"))
+			},
+			wantError: "failed to check checksum file",
 			wantKept:  3 << 20,
 		},
 	}

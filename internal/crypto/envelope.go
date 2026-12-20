@@ -120,6 +120,12 @@ func (d *Decryptor) DecryptFile(ctx context.Context, encryptedPath, keyPath, des
 	// Ensure the plaintext key is wiped from memory when we're done
 	defer dataKey.Destroy()
 
+	// Check it here, before the output file is opened: the library would only
+	// reject it afterwards, with an existing output file already emptied.
+	if len(dataKey.Plaintext) != fileencrypt.DefaultKeySize {
+		return fmt.Errorf("invalid data key: got %d bytes, need %d", len(dataKey.Plaintext), fileencrypt.DefaultKeySize)
+	}
+
 	// Decrypt the file using the plaintext key
 	var opts []fileencrypt.Option
 	if d.config.ChunkSize != 0 {
@@ -139,7 +145,8 @@ func (d *Decryptor) DecryptFile(ctx context.Context, encryptedPath, keyPath, des
 	}
 	defer func() { _ = src.Close() }()
 
-	dest, err := os.Create(destPath) // #nosec G304 - intentional file encryption tool
+	// Write-only, so that -o /dev/stdout works when the shell opened stdout write-only
+	dest, err := os.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0666) // #nosec G302 G304 - same mode as os.Create; intentional file encryption tool
 	if err != nil {
 		return fmt.Errorf("failed to create output file: %w", err)
 	}
