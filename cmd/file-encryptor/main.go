@@ -284,6 +284,21 @@ func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum, deleteOnF
 		return fmt.Errorf("key file does not exist: %s", keyFile)
 	}
 
+	// Fail before decrypting, not after: the output would be wrong to keep or delete.
+	// Whether there is a checksum file is decided here, once: decrypt may create the
+	// output at that very path, and it is not a checksum file then.
+	checksumPath := checksumFilePath(inputFile)
+	if verifyChecksum {
+		found, err := checkChecksumOutput(checksumPath, outputFile)
+		if err != nil {
+			return err
+		}
+		if !found {
+			log.Info("Checksum file not found, skipping verification", "checksum_file", checksumPath)
+		}
+		verifyChecksum = found
+	}
+
 	// Load configuration (only Vault settings are needed for CLI mode)
 	cfg, err := config.Load(configFile)
 	if err != nil {
@@ -309,8 +324,7 @@ func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum, deleteOnF
 
 	// Create decryptor with config chunk size
 	decryptor := crypto.NewDecryptor(vaultClient, &crypto.EncryptorConfig{
-		ChunkSize:       cfg.Encryption.ChunkSize,
-		DeleteOnFailure: deleteOnFailure,
+		ChunkSize: cfg.Encryption.ChunkSize,
 	})
 
 	// Progress callback
@@ -321,19 +335,24 @@ func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum, deleteOnF
 	// Create context for the operation
 	ctx := context.Background()
 
-	// Decrypt the file
-	if err := decryptor.DecryptFile(ctx, inputFile, keyFile, outputFile, progressCallback); err != nil {
-		return fmt.Errorf("decryption failed: %w", err)
-	}
-
-	// Verify checksum if requested
-	if verifyChecksum {
-		if err := verifyOutputChecksum(log, inputFile, outputFile); err != nil {
-			if deleteOnFailure {
-				return errors.Join(err, crypto.DeleteOutput(outputFile))
-			}
-			return err
+	// Decrypt the file, and verify the checksum if requested. The output holds the
+	// decrypted data once decryption has opened it, so a failure from then on may
+	// delete it: one that comes earlier leaves the file alone.
+	err = decryptor.DecryptFile(ctx, inputFile, keyFile, outputFile, progressCallback)
+	var outputOpened *crypto.OutputOpenedError
+	outputWritten := errors.As(err, &outputOpened)
+	if err != nil {
+		err = fmt.Errorf("decryption failed: %w", err)
+	} else if verifyChecksum {
+		if err = verifyOutputChecksum(log, inputFile, outputFile); err != nil {
+			outputWritten = true
 		}
+	}
+	if err != nil {
+		if deleteOnFailure && outputWritten {
+			return errors.Join(err, crypto.DeleteOutput(outputFile))
+		}
+		return err
 	}
 
 	log.Info("File decrypted successfully",
@@ -344,35 +363,59 @@ func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum, deleteOnF
 	return nil
 }
 
-// verifyOutputChecksum compares a decrypted file with the checksum saved when it
-// was encrypted. A missing checksum file is not an error.
+// checksumFilePath returns the checksum file saved when inputFile was encrypted:
+// the original file name, without the .enc extension, plus .sha256.
+func checksumFilePath(inputFile string) string {
+	return strings.TrimSuffix(inputFile, ".enc") + ".sha256"
+}
+
+// checkChecksumOutput reports whether there is a checksum file to verify against.
+// If there is one, it fails for an output path that decrypt would damage or that
+// the checksum check couldn't read back. It checks nothing else when there is no
+// checksum file, as the verification is skipped then.
+//
+// The output must not be the checksum file, which decrypt would overwrite. It must
+// be a regular file that can be opened for reading, so a pipe fails, and so does
+// /dev/stdout on macOS when the shell opened stdout write-only. A path that
+// doesn't exist yet is fine: decrypt creates it.
+func checkChecksumOutput(checksumPath, outputPath string) (found bool, err error) {
+	checksumInfo, err := os.Stat(checksumPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to check checksum file: %w", err)
+	}
+
+	info, err := os.Stat(outputPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("--verify-checksum needs an output file that can be read back: %w", err)
+	}
+	if os.SameFile(checksumInfo, info) {
+		return false, fmt.Errorf("output file %s is the checksum file; choose another output path", outputPath)
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("--verify-checksum needs an output file that can be read back, but %s is not a regular file", outputPath)
+	}
+	f, err := os.Open(outputPath) // #nosec G304 - the output path chosen by the user
+	if err != nil {
+		return false, fmt.Errorf("--verify-checksum needs an output file that can be read back: %w", err)
+	}
+	return true, f.Close()
+}
+
+// verifyOutputChecksum compares a decrypted file with the checksum file that
+// runDecrypt found before decrypting. It fails if that file can't be read, is
+// empty, does not hold a hex digest or does not match.
 func verifyOutputChecksum(log logger.Logger, inputFile, outputFile string) error {
-	// Derive checksum path from original filename (remove .enc extension)
-	originalFile := strings.TrimSuffix(inputFile, ".enc")
-	checksumPath := originalFile + ".sha256"
-
-	// Check if checksum file exists
-	if _, err := os.Stat(checksumPath); err != nil {
-		log.Info("Checksum file not found, skipping verification", "checksum_file", checksumPath)
-		return nil
+	checksumPath := checksumFilePath(inputFile)
+	if _, err := crypto.VerifyChecksumFile(outputFile, checksumPath); err != nil {
+		return err
 	}
 
-	log.Info("Verifying checksum", "checksum_file", checksumPath)
-
-	expectedChecksum, err := crypto.LoadChecksum(checksumPath)
-	if err != nil {
-		return fmt.Errorf("failed to load checksum: %w", err)
-	}
-
-	valid, err := crypto.VerifyChecksum(outputFile, expectedChecksum)
-	if err != nil {
-		return fmt.Errorf("failed to verify checksum: %w", err)
-	}
-
-	if !valid {
-		return fmt.Errorf("checksum verification failed")
-	}
-
-	log.Info("Checksum verification passed")
+	log.Info("Checksum verification passed", "checksum_file", checksumPath)
 	return nil
 }

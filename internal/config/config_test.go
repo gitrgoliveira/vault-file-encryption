@@ -90,6 +90,7 @@ decryption {
   dest_dir = "/tmp/dec"
   source_file_behavior = "keep"
   verify_checksum = true
+  fail_on_unreadable_checksum = true
 }
 
 queue {
@@ -112,6 +113,7 @@ logging {
 	assert.Equal(t, "/tmp/dec", cfg.Decryption.DestDir)
 	assert.Equal(t, "keep", cfg.Decryption.SourceFileBehavior)
 	assert.True(t, cfg.Decryption.VerifyChecksum)
+	assert.True(t, cfg.Decryption.FailOnUnreadableChecksum)
 }
 
 func TestSetDefaults(t *testing.T) {

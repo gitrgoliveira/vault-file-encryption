@@ -100,6 +100,8 @@ Decrypts a single file that was encrypted with Vault Transit Engine.
 .\file-encryptor.exe decrypt -i file.bin.enc -k file.bin.key -o file.bin -l debug
 ```
 
+`--verify-checksum` reads the checksum from the input path without `.enc`, plus `.sha256`: for `document.docx.enc` it is `document.docx.sha256`, in the same directory as the encrypted file. `encrypt --checksum` writes `<input>.sha256` next to the original file, so when the encrypted file goes to another directory or has another name, move the `.sha256` file to match. If there is no file at that path, `decrypt` logs "Checksum file not found, skipping verification", checks nothing and exits with status 0.
+
 ## Configuration Requirements
 
 CLI mode requires minimal configuration - only Vault connection settings are needed.
@@ -197,6 +199,10 @@ foreach ($file in $files) {
         --checksum
     
     if ($LASTEXITCODE -eq 0) {
+        # decrypt looks for the checksum file next to the .enc file.
+        # -Force replaces the checksum left by an earlier run; without it
+        # Move-Item fails and the old checksum stays beside the new .enc file.
+        Move-Item -Force "$($file.FullName).sha256" "$DestDir\$filename.sha256"
         Write-Host "[OK] $filename encrypted successfully" -ForegroundColor Green
     } else {
         Write-Host "[FAILED] Failed to encrypt $filename" -ForegroundColor Red
@@ -257,20 +263,21 @@ foreach ($encFile in $encFiles) {
 For large files, progress is logged every 20%:
 
 ```
-2025-11-05T10:30:45Z [INFO] Encrypting file input=largefile.bin output=largefile.bin.enc
-2025-11-05T10:30:46Z [INFO] Encryption progress file=largefile.bin progress=20%
-2025-11-05T10:30:47Z [INFO] Encryption progress file=largefile.bin progress=40%
-2025-11-05T10:30:48Z [INFO] Encryption progress file=largefile.bin progress=60%
-2025-11-05T10:30:49Z [INFO] Encryption progress file=largefile.bin progress=80%
-2025-11-05T10:30:50Z [INFO] Encryption progress file=largefile.bin progress=100%
-2025-11-05T10:30:50Z [INFO] File encrypted successfully input=largefile.bin output=largefile.bin.enc
+time=2025-11-05T10:30:45.120Z level=INFO msg="Encrypting file" input=largefile.bin output=largefile.bin.enc
+time=2025-11-05T10:30:46.310Z level=INFO msg="Encryption progress" file=largefile.bin progress=20%
+time=2025-11-05T10:30:47.455Z level=INFO msg="Encryption progress" file=largefile.bin progress=40%
+time=2025-11-05T10:30:48.602Z level=INFO msg="Encryption progress" file=largefile.bin progress=60%
+time=2025-11-05T10:30:49.748Z level=INFO msg="Encryption progress" file=largefile.bin progress=80%
+time=2025-11-05T10:30:50.890Z level=INFO msg="Encryption progress" file=largefile.bin progress=100%
+time=2025-11-05T10:30:50.920Z level=INFO msg="Encrypted data key saved" key_file=largefile.bin.key
+time=2025-11-05T10:30:50.935Z level=INFO msg="File encrypted successfully" input=largefile.bin output=largefile.bin.enc key_file=largefile.bin.key
 ```
 
 ## Error Handling
 
 ### Failed Decryption
 
-`decrypt` writes each chunk to the output path as soon as it is authenticated, and exits with status 1 if anything fails. By default, a failed decrypt leaves its output file in place. After a tampered or damaged input, that file holds the part that was decrypted before the failure. After a checksum mismatch, it holds the whole decrypted file. Check the exit status before you use the output, or add `--delete-on-failure` to have it deleted:
+`decrypt` writes each chunk to the output path as soon as it is authenticated, and exits with status 1 if anything fails. By default, a failed decrypt leaves its output file in place. After a tampered or damaged input, that file holds the part that was decrypted before the failure. After a checksum mismatch, or when the `.sha256` file is unreadable, empty or does not hold only the hex digest, it holds the whole decrypted file. Check the exit status before you use the output, or add `--delete-on-failure` to have it deleted:
 
 ```powershell
 .\file-encryptor.exe decrypt -i document.docx.enc -k document.docx.key -o document.docx --verify-checksum --delete-on-failure
@@ -279,7 +286,24 @@ For large files, progress is logged every 20%:
 - A file that was already at the output path is overwritten as soon as decryption starts, with or without the flag. If the command fails before that, for example because Vault can't be reached, the existing file isn't touched or deleted.
 - If the process is killed or interrupted, a partial file can remain even with the flag.
 - Output that isn't a regular file, such as a pipe, is never deleted.
-- The flag applies to the `decrypt` command only. `watch` mode keeps the output of a failed decryption.
+- If the output path is a symbolic link, the file it points to is deleted and the link stays behind, dangling. The data is also emptied from any other hard link to that file.
+- If the output file can't be deleted, `decrypt` still exits with status 1 and adds `failed to delete output file` to its error. The file can be left in place, or emptied but still there if only the removal failed, so check the path before you use it.
+- `--delete-on-failure` applies to the `decrypt` command only. `watch` mode keeps the output of a failed decryption.
+
+### Decrypt Output Paths
+
+- `decrypt` refuses to use the encrypted input file or the key file as its output, so neither is ever emptied or deleted. With `--verify-checksum` and a `.sha256` file it refuses that file too.
+- When there is a `.sha256` file, `--verify-checksum` needs an output file it can read back. It fails before anything is decrypted for output that isn't a regular file. Without a `.sha256` file there is nothing to check and decryption goes ahead.
+
+### Checksums in Watch Mode
+
+With `verify_checksum = true` in the `decryption` block, `watch` mode accepts a file that has no `.sha256` file. It fails a file whose `.sha256` file is empty or does not hold only the hex digest, the same as a mismatch.
+
+If the `.sha256` file exists but can't be read, `watch` mode logs an error and accepts the file unverified. Set `fail_on_unreadable_checksum = true` in the `decryption` block to fail the file instead, as `decrypt --verify-checksum` does.
+
+What this does to the files depends on the outcome. A file that `watch` mode accepts counts as decrypted: the `.enc` file, its key file and its `.sha256` file are archived or deleted according to `source_file_behavior` in the `decryption` block. With `source_file_behavior = "keep"` they stay in `source_dir`. A file that `watch` mode fails is logged as an error, and its `.enc` file is moved to the `failed` folder inside the `decryption` `source_dir`. Its key file and `.sha256` file stay where they are, and the decrypted file stays in `dest_dir`.
+
+Because the file is moved to `failed` while `max_retries` still allows attempts, `watch` mode queues the file for retry. Each retry looks for the file at its old path, doesn't find it, and logs a further error. These errors are noise: they don't mean the file is lost. After you fix the cause, move the `.enc` file from `failed` back to `source_dir`. With `max_retries = 1` there is no retry, so the file goes to the `dlq` folder in `source_dir` instead of `failed`.
 
 ### Common Errors and Solutions
 
@@ -310,6 +334,27 @@ Solution: Check Vault connectivity and ensure the transit key exists and you hav
 ```
 Solution: The decrypted file does not match the saved .sha256 file. Check that both belong to the same original file.
 The decrypted file stays at the output path unless you use --delete-on-failure.
+```
+
+**Error**: `--verify-checksum needs an output file that can be read back`
+```
+Solution: The output path is a pipe or another file that is not a regular file, or a file that can't be opened for reading. Write to a regular file, or decrypt without --verify-checksum.
+```
+
+**Error**: `output file ... is the encrypted file`, `output file ... is the key file` or `output file ... is the checksum file`
+```
+Solution: The output path is the encrypted input file, its key file or its .sha256 file (the .sha256 file is checked only with --verify-checksum), or a link to one of them. Decrypting there would overwrite it. Choose another output path.
+```
+
+**Error**: `checksum file ... is empty`, `checksum file can't be read` or `failed to verify checksum: invalid hex checksum`
+```
+Solution: The .sha256 file next to the input is empty, cannot be read, or holds more than the hex digest (a file in the `sha256sum` format, with a file name after the digest, is not accepted), so the decrypted file cannot be checked. Restore the .sha256 file, or decrypt without --verify-checksum.
+The decrypted file stays at the output path unless you use --delete-on-failure, which deletes it.
+```
+
+**Error**: `failed to delete output file`
+```
+Solution: --delete-on-failure could not delete the output of a failed decryption, for example because you can't write to the file or its folder. The command also reports why decryption failed. Delete the file yourself and fix the permissions.
 ```
 
 ## Testing CLI Mode
@@ -431,9 +476,9 @@ Or press `Ctrl+C` if running in foreground.
 ## Exit Codes
 
 - `0`: Success
-- `1`: General error (file not found, encryption/decryption failed, etc.)
-- `2`: Configuration error
-- `3`: Vault connection error
+- `1`: Any error: a file that is not found, a configuration error, a Vault connection error, or a failed encryption or decryption
+
+`encrypt` and `decrypt` never exit with any other non-zero status, so test for `0` or for non-zero.
 
 Use in PowerShell:
 ```powershell
