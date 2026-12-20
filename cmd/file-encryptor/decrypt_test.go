@@ -83,6 +83,13 @@ func TestRunDecrypt_FailureOutput(t *testing.T) {
 			wantError: "checksum verification failed",
 			wantKept:  3 << 20,
 		},
+		"empty checksum file": {
+			breakInput: func(t *testing.T, source string) {
+				require.NoError(t, os.WriteFile(source+".sha256", nil, 0600))
+			},
+			wantError: "is empty",
+			wantKept:  3 << 20,
+		},
 	}
 
 	for name, tt := range failures {

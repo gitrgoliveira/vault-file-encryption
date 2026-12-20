@@ -213,7 +213,7 @@ For large files, progress is logged every 20%:
 
 ### Failed Decryption
 
-`decrypt` writes each chunk to the output path as soon as it is authenticated, and exits with status 1 if anything fails. By default, a failed decrypt leaves its output file in place. After a tampered or damaged input, that file holds the part that was decrypted before the failure. After a checksum mismatch, it holds the whole decrypted file. Check the exit status before you use the output, or add `--delete-on-failure` to have it deleted:
+`decrypt` writes each chunk to the output path as soon as it is authenticated, and exits with status 1 if anything fails. By default, a failed decrypt leaves its output file in place. After a tampered or damaged input, that file holds the part that was decrypted before the failure. After a checksum mismatch, or when the `.sha256` file is unreadable or empty, it holds the whole decrypted file. Check the exit status before you use the output, or add `--delete-on-failure` to have it deleted:
 
 ```bash
 file-encryptor decrypt -i document.docx.enc -k document.docx.key -o document.docx --verify-checksum --delete-on-failure
@@ -250,6 +250,12 @@ Solution: Check Vault connectivity and ensure the transit key exists and you hav
 ```
 Solution: The decrypted file does not match the saved .sha256 file. Check that both belong to the same original file.
 The decrypted file stays at the output path unless you use --delete-on-failure.
+```
+
+**Error**: `checksum file ... is empty` or `failed to load checksum`
+```
+Solution: The .sha256 file next to the input is empty or cannot be read, so the decrypted file cannot be checked. Restore the .sha256 file, or decrypt without --verify-checksum.
+The decrypted file stays at the output path unless you use --delete-on-failure, which deletes it.
 ```
 
 ## Testing CLI Mode

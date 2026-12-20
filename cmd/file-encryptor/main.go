@@ -345,7 +345,8 @@ func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum, deleteOnF
 }
 
 // verifyOutputChecksum compares a decrypted file with the checksum saved when it
-// was encrypted. A missing checksum file is not an error.
+// was encrypted. A missing checksum file is not an error, but an unreadable or
+// empty one is.
 func verifyOutputChecksum(log logger.Logger, inputFile, outputFile string) error {
 	// Derive checksum path from original filename (remove .enc extension)
 	originalFile := strings.TrimSuffix(inputFile, ".enc")
@@ -362,6 +363,9 @@ func verifyOutputChecksum(log logger.Logger, inputFile, outputFile string) error
 	expectedChecksum, err := crypto.LoadChecksum(checksumPath)
 	if err != nil {
 		return fmt.Errorf("failed to load checksum: %w", err)
+	}
+	if expectedChecksum == "" {
+		return fmt.Errorf("checksum file %s is empty", checksumPath)
 	}
 
 	valid, err := crypto.VerifyChecksum(outputFile, expectedChecksum)
