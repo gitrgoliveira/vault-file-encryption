@@ -199,8 +199,10 @@ foreach ($file in $files) {
         --checksum
     
     if ($LASTEXITCODE -eq 0) {
-        # decrypt looks for the checksum file next to the .enc file
-        Move-Item "$($file.FullName).sha256" "$DestDir\$filename.sha256"
+        # decrypt looks for the checksum file next to the .enc file.
+        # -Force replaces the checksum left by an earlier run; without it
+        # Move-Item fails and the old checksum stays beside the new .enc file.
+        Move-Item -Force "$($file.FullName).sha256" "$DestDir\$filename.sha256"
         Write-Host "[OK] $filename encrypted successfully" -ForegroundColor Green
     } else {
         Write-Host "[FAILED] Failed to encrypt $filename" -ForegroundColor Red
