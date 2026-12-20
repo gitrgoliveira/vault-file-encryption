@@ -257,13 +257,13 @@ foreach ($encFile in $encFiles) {
 For large files, progress is logged every 20%:
 
 ```
-2025-11-05T10:30:45Z [INFO] Encrypting file input=largefile.bin output=largefile.bin.enc
-2025-11-05T10:30:46Z [INFO] Encryption progress file=largefile.bin progress=20%
-2025-11-05T10:30:47Z [INFO] Encryption progress file=largefile.bin progress=40%
-2025-11-05T10:30:48Z [INFO] Encryption progress file=largefile.bin progress=60%
-2025-11-05T10:30:49Z [INFO] Encryption progress file=largefile.bin progress=80%
-2025-11-05T10:30:50Z [INFO] Encryption progress file=largefile.bin progress=100%
-2025-11-05T10:30:50Z [INFO] File encrypted successfully input=largefile.bin output=largefile.bin.enc
+time=2025-11-05T10:30:45.120Z level=INFO msg="Encrypting file" input=largefile.bin output=largefile.bin.enc
+time=2025-11-05T10:30:46.310Z level=INFO msg="Encryption progress" file=largefile.bin progress=20%
+time=2025-11-05T10:30:47.455Z level=INFO msg="Encryption progress" file=largefile.bin progress=40%
+time=2025-11-05T10:30:48.602Z level=INFO msg="Encryption progress" file=largefile.bin progress=60%
+time=2025-11-05T10:30:49.748Z level=INFO msg="Encryption progress" file=largefile.bin progress=80%
+time=2025-11-05T10:30:50.890Z level=INFO msg="Encryption progress" file=largefile.bin progress=100%
+time=2025-11-05T10:30:50.935Z level=INFO msg="File encrypted successfully" input=largefile.bin output=largefile.bin.enc key_file=largefile.bin.key
 ```
 
 ## Error Handling
@@ -280,10 +280,18 @@ For large files, progress is logged every 20%:
 - If the process is killed or interrupted, a partial file can remain even with the flag.
 - Output that isn't a regular file, such as a pipe, is never deleted.
 - If the output path is a symbolic link, the file it points to is deleted and the link stays behind, dangling. The data is also emptied from any other hard link to that file.
+- `--delete-on-failure` applies to the `decrypt` command only. `watch` mode keeps the output of a failed decryption.
+
+### Decrypt Output Paths
+
 - `decrypt` refuses to use the encrypted input file or the key file as its output, so neither is ever emptied or deleted. With `--verify-checksum` and a `.sha256` file it refuses that file too.
 - When there is a `.sha256` file, `--verify-checksum` needs an output file it can read back. It fails before anything is decrypted for output that isn't a regular file. Without a `.sha256` file there is nothing to check and decryption goes ahead.
-- The flag applies to the `decrypt` command only. `watch` mode keeps the output of a failed decryption.
-- With `verify_checksum = true`, `watch` mode accepts a file without a `.sha256` file. It fails a file whose `.sha256` file is empty or does not hold only the hex digest, the same as a mismatch. If the `.sha256` file exists but can't be read, `watch` mode logs an error and accepts the file unverified. Set `fail_on_unreadable_checksum = true` in the `decryption` block to fail the file instead, as `decrypt --verify-checksum` does.
+
+### Checksums in Watch Mode
+
+With `verify_checksum = true` in the `decryption` block, `watch` mode accepts a file that has no `.sha256` file. It fails a file whose `.sha256` file is empty or does not hold only the hex digest, the same as a mismatch.
+
+If the `.sha256` file exists but can't be read, `watch` mode logs an error and accepts the file unverified. Set `fail_on_unreadable_checksum = true` in the `decryption` block to fail the file instead, as `decrypt --verify-checksum` does.
 
 ### Common Errors and Solutions
 
@@ -451,9 +459,9 @@ Or press `Ctrl+C` if running in foreground.
 ## Exit Codes
 
 - `0`: Success
-- `1`: General error (file not found, encryption/decryption failed, etc.)
-- `2`: Configuration error
-- `3`: Vault connection error
+- `1`: Any error: a file that is not found, a configuration error, a Vault connection error, or a failed encryption or decryption
+
+`encrypt` and `decrypt` never exit with any other non-zero status, so test for `0` or for non-zero.
 
 Use in PowerShell:
 ```powershell

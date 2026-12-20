@@ -282,7 +282,7 @@ Download the latest release for your platform from the [Releases](https://github
 
 - **Windows (64-bit)**: `file-encryptor-windows-amd64.exe`
 - **macOS (64-bit)**: `file-encryptor-darwin-amd64`
-- **Linux (64-bit)**: `file-encryptor-linux-amd64` (statically linked, so it also runs on Alpine and other systems without glibc; host names that only resolve through a glibc plug-in, such as mDNS `.local` names, don't resolve with it)
+- **Linux (64-bit)**: `file-encryptor-linux-amd64` (statically linked, so it also runs on Alpine and other systems without glibc). Host names that only resolve through a glibc plug-in, such as mDNS `.local` names, don't resolve with this binary.
 
 ### Build from Source
 
