@@ -100,6 +100,8 @@ file-encryptor decrypt -i document.docx.enc -k document.docx.key -o document.doc
 file-encryptor decrypt -i file.bin.enc -k file.bin.key -o file.bin -l debug
 ```
 
+`--verify-checksum` reads the checksum from the input path without `.enc`, plus `.sha256`: for `document.docx.enc` it is `document.docx.sha256`, in the same directory as the encrypted file. `encrypt --checksum` writes `<input>.sha256` next to the original file, so when the encrypted file goes to another directory or has another name, move the `.sha256` file to match. If there is no file at that path, `decrypt` logs "Checksum file not found, skipping verification", checks nothing and exits with status 0.
+
 ## Configuration Requirements
 
 CLI mode requires minimal configuration - only Vault connection settings are needed.
@@ -155,6 +157,8 @@ for file in "$SOURCE_DIR"/*; do
         --checksum
     
     if [ $? -eq 0 ]; then
+        # decrypt looks for the checksum file next to the .enc file
+        mv "$file.sha256" "$DEST_DIR/$filename.sha256"
         echo "[OK] $filename encrypted successfully"
     else
         echo "[FAILED] Failed to encrypt $filename" >&2
@@ -228,11 +232,14 @@ file-encryptor decrypt -i document.docx.enc -k document.docx.key -o document.doc
 
 ### Decrypt Output Paths
 
-- With `-o /dev/stdout`, add `--log-output stderr`. Logs go to stdout by default and would be mixed into the decrypted data, and the command would still exit with status 0:
+- With `-o /dev/stdout`, add `--log-output stderr`. Logs go to stdout by default and would be mixed into the decrypted data, and the command would still exit with status 0. In a pipeline, also set `pipefail`, or the shell reports the status of the last command and a failed `decrypt` is lost:
 
   ```bash
-  file-encryptor decrypt -i document.docx.enc -k document.docx.key -o /dev/stdout --log-output stderr | tar -xf -
+  set -o pipefail
+  file-encryptor decrypt -i backup.tar.enc -k backup.tar.key -o /dev/stdout --log-output stderr | tar -xf -
   ```
+
+  The next command receives the data that was decrypted before a failure, and `--delete-on-failure` never deletes a pipe. Here `tar` has already extracted part of the archive when the pipeline fails, so check its status and discard what it extracted.
 - `decrypt` refuses to use the encrypted input file or the key file as its output, so neither is ever emptied or deleted. With `--verify-checksum` and a `.sha256` file it refuses that file too.
 - When there is a `.sha256` file, `--verify-checksum` needs an output file it can read back. It fails before anything is decrypted for output that isn't a regular file, such as a pipe, and for `-o /dev/stdout` on macOS. Without a `.sha256` file there is nothing to check and decryption to a pipe goes ahead.
 
@@ -312,7 +319,7 @@ func TestDecryptCommand(t *testing.T) {
     
     // Run decrypt command
     outFile := t.TempDir() + "/decrypted.txt"
-    err := runDecrypt(encFile, keyFile, outFile, false)
+    err := runDecrypt(encFile, keyFile, outFile, false, false)
     require.NoError(t, err)
     
     // Verify decrypted content

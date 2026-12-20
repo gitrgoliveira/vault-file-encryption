@@ -100,6 +100,8 @@ Decrypts a single file that was encrypted with Vault Transit Engine.
 .\file-encryptor.exe decrypt -i file.bin.enc -k file.bin.key -o file.bin -l debug
 ```
 
+`--verify-checksum` reads the checksum from the input path without `.enc`, plus `.sha256`: for `document.docx.enc` it is `document.docx.sha256`, in the same directory as the encrypted file. `encrypt --checksum` writes `<input>.sha256` next to the original file, so when the encrypted file goes to another directory or has another name, move the `.sha256` file to match. If there is no file at that path, `decrypt` logs "Checksum file not found, skipping verification", checks nothing and exits with status 0.
+
 ## Configuration Requirements
 
 CLI mode requires minimal configuration - only Vault connection settings are needed.
@@ -197,6 +199,8 @@ foreach ($file in $files) {
         --checksum
     
     if ($LASTEXITCODE -eq 0) {
+        # decrypt looks for the checksum file next to the .enc file
+        Move-Item "$($file.FullName).sha256" "$DestDir\$filename.sha256"
         Write-Host "[OK] $filename encrypted successfully" -ForegroundColor Green
     } else {
         Write-Host "[FAILED] Failed to encrypt $filename" -ForegroundColor Red
