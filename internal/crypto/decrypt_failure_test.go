@@ -104,6 +104,30 @@ func TestDeleteOutput_LeavesPipeAlone(t *testing.T) {
 	require.NoError(t, DeleteOutput(fmt.Sprintf("/proc/self/fd/%d", w.Fd())))
 }
 
+func TestDeleteOutput_EmptiesFileBehindDevFd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs /dev/fd")
+	}
+
+	// This is what -o /dev/stdout becomes when stdout is redirected to a file.
+	// macOS can't remove such a path, Linux resolves it to the real file.
+	path := filepath.Join(t.TempDir(), "out.bin")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+	_, err = f.WriteString("partial plaintext")
+	require.NoError(t, err)
+
+	require.NoError(t, DeleteOutput(fmt.Sprintf("/dev/fd/%d", f.Fd())))
+
+	content, err := os.ReadFile(path)
+	if err == nil {
+		assert.Empty(t, content)
+	} else {
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	}
+}
+
 func TestDecryptor_FullDiskIsAnError(t *testing.T) {
 	const alwaysFull = "/dev/full"
 	if _, err := os.Stat(alwaysFull); err != nil {

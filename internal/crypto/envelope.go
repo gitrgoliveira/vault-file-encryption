@@ -163,6 +163,9 @@ func (d *Decryptor) DecryptFile(ctx context.Context, encryptedPath, keyPath, des
 // DeleteOutput deletes the output file of a failed decryption. It follows
 // symbolic links, so the data is deleted and not only the link to it. It leaves
 // anything that is not a regular file alone, such as a pipe or /dev/null.
+//
+// On macOS, /dev/stdout redirected to a file resolves to /dev/fd/1, which can't
+// be removed. There the file is emptied through the open descriptor instead.
 func DeleteOutput(path string) error {
 	// Check the kind first: on Linux a pipe such as /dev/stdout is a link to
 	// "pipe:[N]", which EvalSymlinks cannot resolve.
@@ -177,7 +180,26 @@ func DeleteOutput(path string) error {
 	if err != nil {
 		return fmt.Errorf("failed to delete output file: %w", err)
 	}
+	if filepath.Dir(target) == "/dev/fd" {
+		return truncateOutput(target)
+	}
 	if err := os.Remove(target); err != nil {
+		return fmt.Errorf("failed to delete output file: %w", err)
+	}
+	return nil
+}
+
+// truncateOutput empties a file that has no path of its own to remove.
+func truncateOutput(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0) // #nosec G304 - the output path chosen by the user
+	if err != nil {
+		return fmt.Errorf("failed to delete output file: %w", err)
+	}
+	err = f.Truncate(0)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		return fmt.Errorf("failed to delete output file: %w", err)
 	}
 	return nil
