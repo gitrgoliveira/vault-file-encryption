@@ -93,6 +93,35 @@ func TestDecryptor_WrongKeyLengthKeepsExistingOutput(t *testing.T) {
 	assert.Equal(t, "earlier file", string(content))
 }
 
+func TestDecryptor_OutputIsInputKeepsEncryptedFile(t *testing.T) {
+	encrypted, key := encryptForTest(t, []byte("content"))
+	before, err := os.ReadFile(encrypted)
+	require.NoError(t, err)
+
+	outputs := map[string]func(t *testing.T) string{
+		"same path": func(*testing.T) string { return encrypted },
+		"symbolic link to it": func(t *testing.T) string {
+			if runtime.GOOS == "windows" {
+				t.Skip("symbolic links need extra rights on Windows")
+			}
+			link := filepath.Join(t.TempDir(), "link")
+			require.NoError(t, os.Symlink(encrypted, link))
+			return link
+		},
+	}
+	for name, output := range outputs {
+		t.Run(name, func(t *testing.T) {
+			decryptor := NewDecryptor(&mockVaultClient{}, &EncryptorConfig{DeleteOnFailure: true})
+			err := decryptor.DecryptFile(context.Background(), encrypted, key, output(t), nil)
+			require.ErrorContains(t, err, "is the encrypted file")
+
+			after, err := os.ReadFile(encrypted)
+			require.NoError(t, err, "--delete-on-failure must not delete it")
+			assert.Equal(t, before, after)
+		})
+	}
+}
+
 func TestDeleteOutput_SymlinkAndDevice(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symbolic links and /dev/null are Unix features here")

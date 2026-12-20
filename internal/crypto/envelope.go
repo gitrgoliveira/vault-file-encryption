@@ -145,6 +145,15 @@ func (d *Decryptor) DecryptFile(ctx context.Context, encryptedPath, keyPath, des
 	}
 	defer func() { _ = src.Close() }()
 
+	// Opening the output below empties it, which would destroy the encrypted file.
+	srcInfo, err := src.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to read encrypted file: %w", err)
+	}
+	if destInfo, err := os.Stat(destPath); err == nil && os.SameFile(srcInfo, destInfo) {
+		return fmt.Errorf("output file %s is the encrypted file", destPath)
+	}
+
 	// Write-only, so that -o /dev/stdout works when the shell opened stdout write-only
 	dest, err := os.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0666) // #nosec G302 G304 - same mode as os.Create; intentional file encryption tool
 	if err != nil {

@@ -3,6 +3,8 @@ package crypto
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -79,4 +81,62 @@ func TestLoadChecksumError(t *testing.T) {
 	// Try to load from non-existent file
 	_, err := LoadChecksum("/nonexistent/file.sha256")
 	require.Error(t, err)
+}
+
+func TestVerifyChecksumFile(t *testing.T) {
+	dir := t.TempDir()
+	data := filepath.Join(dir, "data.txt")
+	require.NoError(t, os.WriteFile(data, []byte("content"), 0600))
+	digest, err := CalculateChecksum(data)
+	require.NoError(t, err)
+
+	sumFile := filepath.Join(dir, "data.sha256")
+	write := func(content string) {
+		require.NoError(t, os.WriteFile(sumFile, []byte(content), 0600))
+	}
+
+	found, err := VerifyChecksumFile(data, sumFile)
+	require.NoError(t, err, "a missing checksum file is not an error")
+	assert.False(t, found)
+
+	write(digest + "\n")
+	found, err = VerifyChecksumFile(data, sumFile)
+	require.NoError(t, err)
+	assert.True(t, found)
+
+	failures := map[string]struct {
+		content   string
+		wantError string
+	}{
+		"mismatch":  {strings.Repeat("0", 64), "checksum verification failed"},
+		"empty":     {"", "is empty"},
+		"malformed": {digest + "  data.txt\n", "invalid hex checksum"},
+	}
+	for name, tt := range failures {
+		t.Run(name, func(t *testing.T) {
+			write(tt.content)
+			found, err := VerifyChecksumFile(data, sumFile)
+			assert.True(t, found)
+			assert.ErrorContains(t, err, tt.wantError)
+		})
+	}
+
+	t.Run("unreadable", func(t *testing.T) {
+		// A directory exists, but can't be read as a checksum file
+		unreadable := filepath.Join(dir, "unreadable.sha256")
+		require.NoError(t, os.Mkdir(unreadable, 0700))
+		found, err := VerifyChecksumFile(data, unreadable)
+		assert.True(t, found)
+		assert.ErrorContains(t, err, "failed to load checksum")
+	})
+
+	t.Run("cannot be checked", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("a file name below a file does not fail the same way")
+		}
+		// Not "does not exist": a file is not a directory
+		found, err := VerifyChecksumFile(data, filepath.Join(data, "data.sha256"))
+		assert.False(t, found)
+		assert.ErrorContains(t, err, "failed to check checksum file")
+	})
 }

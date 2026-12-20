@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/gitrgoliveira/vault-file-encryption/internal/crypto"
@@ -55,4 +56,54 @@ func TestStrategies_LogProgressEvery20Percent(t *testing.T) {
 	want := []string{"20%", "40%", "60%", "80%", "100%"}
 	assert.Equal(t, want, loggedProgress(t, logPath, "Encryption progress"))
 	assert.Equal(t, want, loggedProgress(t, logPath, "Decryption progress"))
+}
+
+func TestDecryptStrategy_VerifyChecksumFailures(t *testing.T) {
+	failures := map[string]struct {
+		prepare   func(t *testing.T, checksumPath string)
+		wantError string
+	}{
+		"empty": {
+			prepare: func(t *testing.T, checksumPath string) {
+				require.NoError(t, os.WriteFile(checksumPath, nil, 0600))
+			},
+			wantError: "is empty",
+		},
+		"malformed": {
+			prepare: func(t *testing.T, checksumPath string) {
+				require.NoError(t, os.WriteFile(checksumPath, []byte(strings.Repeat("0", 64)+"  data.bin\n"), 0600))
+			},
+			wantError: "invalid hex checksum",
+		},
+		"unreadable": {
+			prepare: func(t *testing.T, checksumPath string) {
+				// A directory exists, but can't be read as a checksum file
+				require.NoError(t, os.Mkdir(checksumPath, 0700))
+			},
+			wantError: "failed to load checksum",
+		},
+	}
+
+	for name, tt := range failures {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			log, err := logger.New("info", filepath.Join(dir, "test.log"))
+			require.NoError(t, err)
+
+			source := filepath.Join(dir, "data.bin")
+			require.NoError(t, os.WriteFile(source, []byte("content"), 0600))
+			cfg := &crypto.EncryptorConfig{}
+			client := &mockVaultClient{}
+			encrypt := model.NewItem(model.OperationEncrypt, source, source+".enc")
+			encrypt.KeyPath = source + ".key"
+			ctx := context.Background()
+			require.NoError(t, NewEncryptStrategy(crypto.NewEncryptor(client, cfg), log, false).Process(ctx, encrypt))
+
+			tt.prepare(t, source+".sha256")
+			decrypt := model.NewItem(model.OperationDecrypt, source+".enc", filepath.Join(dir, "out.bin"))
+			decrypt.KeyPath = encrypt.KeyPath
+			err = NewDecryptStrategy(crypto.NewDecryptor(client, cfg), log, true).Process(ctx, decrypt)
+			require.ErrorContains(t, err, tt.wantError)
+		})
+	}
 }

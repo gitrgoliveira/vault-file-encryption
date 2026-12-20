@@ -284,6 +284,13 @@ func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum, deleteOnF
 		return fmt.Errorf("key file does not exist: %s", keyFile)
 	}
 
+	// Fail before decrypting, not after: the output would be wrong to keep or delete
+	if verifyChecksum {
+		if err := checkOutputReadable(outputFile); err != nil {
+			return err
+		}
+	}
+
 	// Load configuration (only Vault settings are needed for CLI mode)
 	cfg, err := config.Load(configFile)
 	if err != nil {
@@ -344,6 +351,29 @@ func runDecrypt(inputFile, keyFile, outputFile string, verifyChecksum, deleteOnF
 	return nil
 }
 
+// checkOutputReadable fails for an output path that the checksum check couldn't
+// read back once decrypt had written it: anything that isn't a regular file, such
+// as a pipe, and a file that can't be opened for reading, such as /dev/stdout on
+// macOS when the shell opened stdout write-only. A path that doesn't exist yet is
+// fine: decrypt creates it.
+func checkOutputReadable(path string) error {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("--verify-checksum needs an output file that can be read back: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("--verify-checksum needs an output file that can be read back, but %s is not a regular file", path)
+	}
+	f, err := os.Open(path) // #nosec G304 - the output path chosen by the user
+	if err != nil {
+		return fmt.Errorf("--verify-checksum needs an output file that can be read back: %w", err)
+	}
+	return f.Close()
+}
+
 // verifyOutputChecksum compares a decrypted file with the checksum saved when it
 // was encrypted. A missing checksum file is not an error, but one that can't be
 // read, is empty or does not hold a hex digest is.
@@ -352,34 +382,15 @@ func verifyOutputChecksum(log logger.Logger, inputFile, outputFile string) error
 	originalFile := strings.TrimSuffix(inputFile, ".enc")
 	checksumPath := originalFile + ".sha256"
 
-	// Only a missing checksum file skips the verification
-	if _, err := os.Stat(checksumPath); err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("failed to check checksum file: %w", err)
-		}
+	found, err := crypto.VerifyChecksumFile(outputFile, checksumPath)
+	if err != nil {
+		return err
+	}
+	if !found {
 		log.Info("Checksum file not found, skipping verification", "checksum_file", checksumPath)
 		return nil
 	}
 
-	log.Info("Verifying checksum", "checksum_file", checksumPath)
-
-	expectedChecksum, err := crypto.LoadChecksum(checksumPath)
-	if err != nil {
-		return fmt.Errorf("failed to load checksum: %w", err)
-	}
-	if expectedChecksum == "" {
-		return fmt.Errorf("checksum file %s is empty", checksumPath)
-	}
-
-	valid, err := crypto.VerifyChecksum(outputFile, expectedChecksum)
-	if err != nil {
-		return fmt.Errorf("failed to verify checksum: %w", err)
-	}
-
-	if !valid {
-		return fmt.Errorf("checksum verification failed")
-	}
-
-	log.Info("Checksum verification passed")
+	log.Info("Checksum verification passed", "checksum_file", checksumPath)
 	return nil
 }

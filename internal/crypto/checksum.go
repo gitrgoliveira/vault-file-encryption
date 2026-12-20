@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -37,4 +38,34 @@ func LoadChecksum(checksumPath string) (string, error) {
 		return "", fmt.Errorf("failed to load checksum: %w", err)
 	}
 	return strings.TrimSpace(string(data)), nil
+}
+
+// VerifyChecksumFile checks a file against the checksum file saved when it was
+// encrypted. found is false when there is no checksum file: nothing was checked,
+// and that is not an error. A checksum file that can't be read, is empty or does
+// not hold a hex digest is an error, as is a file that does not match it.
+func VerifyChecksumFile(filePath, checksumPath string) (found bool, err error) {
+	if _, err := os.Stat(checksumPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to check checksum file: %w", err)
+	}
+
+	expectedChecksum, err := LoadChecksum(checksumPath)
+	if err != nil {
+		return true, err
+	}
+	if expectedChecksum == "" {
+		return true, fmt.Errorf("checksum file %s is empty", checksumPath)
+	}
+
+	valid, err := VerifyChecksum(filePath, expectedChecksum)
+	if err != nil {
+		return true, fmt.Errorf("failed to verify checksum: %w", err)
+	}
+	if !valid {
+		return true, fmt.Errorf("checksum verification failed")
+	}
+	return true, nil
 }

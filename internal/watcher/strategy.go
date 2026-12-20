@@ -129,20 +129,12 @@ func (s *DecryptStrategy) Process(ctx context.Context, item *model.Item) error {
 		originalFile = originalFile[:len(originalFile)-4] // Remove ".enc"
 		checksumPath := filepath.Join(filepath.Dir(item.SourcePath), originalFile+".sha256")
 
-		if _, err := os.Stat(checksumPath); err == nil {
-			expectedChecksum, err := crypto.LoadChecksum(checksumPath)
-			if err != nil {
-				s.logger.Error("Failed to load checksum for verification", "error", err)
-			} else {
-				valid, err := crypto.VerifyChecksum(item.DestPath, expectedChecksum)
-				if err != nil {
-					return fmt.Errorf("failed to verify checksum: %w", err)
-				}
-				if !valid {
-					return fmt.Errorf("checksum verification failed")
-				}
-				s.logger.Info("Checksum verified", "file", item.DestPath, "checksum_file", checksumPath)
-			}
+		found, err := crypto.VerifyChecksumFile(item.DestPath, checksumPath)
+		if err != nil {
+			return err
+		}
+		if found {
+			s.logger.Info("Checksum verified", "file", item.DestPath, "checksum_file", checksumPath)
 		} else {
 			s.logger.Info("Checksum file not found, skipping verification", "checksum_file", checksumPath)
 		}

@@ -279,6 +279,9 @@ For large files, progress is logged every 20%:
 - A file that was already at the output path is overwritten as soon as decryption starts, with or without the flag. If the command fails before that, for example because Vault can't be reached, the existing file isn't touched or deleted.
 - If the process is killed or interrupted, a partial file can remain even with the flag.
 - Output that isn't a regular file, such as a pipe, is never deleted.
+- If the output path is a symbolic link, the file it points to is deleted and the link stays behind, dangling.
+- `decrypt` refuses to use the encrypted input file as its output, so the input is never emptied or deleted.
+- `--verify-checksum` needs an output file it can read back. It fails before anything is decrypted for output that isn't a regular file.
 - The flag applies to the `decrypt` command only. `watch` mode keeps the output of a failed decryption.
 
 ### Common Errors and Solutions
@@ -310,6 +313,16 @@ Solution: Check Vault connectivity and ensure the transit key exists and you hav
 ```
 Solution: The decrypted file does not match the saved .sha256 file. Check that both belong to the same original file.
 The decrypted file stays at the output path unless you use --delete-on-failure.
+```
+
+**Error**: `--verify-checksum needs an output file that can be read back`
+```
+Solution: The output path is a pipe or another file that is not a regular file, or a file that can't be opened for reading. Write to a regular file, or decrypt without --verify-checksum.
+```
+
+**Error**: `output file ... is the encrypted file`
+```
+Solution: The output path is the input file, or a link to it. Choose another output path.
 ```
 
 **Error**: `checksum file ... is empty`, `failed to load checksum` or `failed to verify checksum: invalid hex checksum`

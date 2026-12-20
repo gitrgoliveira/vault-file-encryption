@@ -132,6 +132,54 @@ func TestRunDecrypt_FailureOutput(t *testing.T) {
 	}
 }
 
+func TestRunDecrypt_VerifyChecksumNeedsReadableOutput(t *testing.T) {
+	outputs := map[string]struct {
+		prepare   func(t *testing.T, output string)
+		wantError string
+	}{
+		"not a regular file": {
+			prepare: func(t *testing.T, output string) {
+				require.NoError(t, os.Mkdir(output, 0700))
+			},
+			wantError: "is not a regular file",
+		},
+		"write-only file": {
+			prepare: func(t *testing.T, output string) {
+				if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+					t.Skip("needs permissions that are enforced")
+				}
+				require.NoError(t, os.WriteFile(output, []byte("earlier file"), 0200))
+			},
+			wantError: "read back",
+		},
+	}
+
+	for name, tt := range outputs {
+		t.Run(name, func(t *testing.T) {
+			source := setupCLI(t)
+			output := source + ".out"
+			tt.prepare(t, output)
+
+			err := runDecrypt(source+".enc", source+".key", output, true, true)
+			require.ErrorContains(t, err, tt.wantError)
+
+			_, err = os.Stat(output)
+			require.NoError(t, err, "nothing was decrypted, so nothing is deleted")
+			if info, _ := os.Stat(output); info.Mode().IsRegular() {
+				require.NoError(t, os.Chmod(output, 0600))
+				content, err := os.ReadFile(output)
+				require.NoError(t, err)
+				assert.Equal(t, "earlier file", string(content))
+			}
+		})
+	}
+
+	t.Run("not requested", func(t *testing.T) {
+		source := setupCLI(t)
+		require.NoError(t, runDecrypt(source+".enc", source+".key", os.DevNull, false, false))
+	})
+}
+
 func TestRunDecrypt_SuccessKeepsOutput(t *testing.T) {
 	source := setupCLI(t)
 	require.NoError(t, runDecrypt(source+".enc", source+".key", source+".out", true, true))
