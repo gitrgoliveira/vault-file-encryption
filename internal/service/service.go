@@ -174,6 +174,7 @@ func (s *Service) setupWatcherAndProcessor(cfg *config.Config) error {
 		DecryptFailedDir:          cfg.FailedDir("decrypt"),
 		DecryptDLQDir:             cfg.DLQDir("decrypt"),
 		VerifyChecksum:            cfg.Decryption.VerifyChecksum,
+		FailOnUnreadableChecksum:  cfg.Decryption.FailOnUnreadableChecksum,
 	}, s.queue, s.encryptor, s.decryptor, s.log)
 	if err != nil {
 		return fmt.Errorf("failed to create processor: %w", err)

@@ -283,7 +283,7 @@ For large files, progress is logged every 20%:
 - `decrypt` refuses to use the encrypted input file or the key file as its output, so neither is ever emptied or deleted. With `--verify-checksum` and a `.sha256` file it refuses that file too.
 - When there is a `.sha256` file, `--verify-checksum` needs an output file it can read back. It fails before anything is decrypted for output that isn't a regular file. Without a `.sha256` file there is nothing to check and decryption goes ahead.
 - The flag applies to the `decrypt` command only. `watch` mode keeps the output of a failed decryption.
-- `watch` mode with checksum verification is as strict as `decrypt --verify-checksum`. A file without a `.sha256` file is accepted, but one whose `.sha256` file can't be read or checked, is empty or does not hold only the hex digest fails, the same as a mismatch.
+- With `verify_checksum = true`, `watch` mode accepts a file without a `.sha256` file. It fails a file whose `.sha256` file is empty or does not hold only the hex digest, the same as a mismatch. If the `.sha256` file exists but can't be read, `watch` mode logs an error and accepts the file unverified. Set `fail_on_unreadable_checksum = true` in the `decryption` block to fail the file instead, as `decrypt --verify-checksum` does.
 
 ### Common Errors and Solutions
 
@@ -326,7 +326,7 @@ Solution: The output path is a pipe or another file that is not a regular file, 
 Solution: The output path is the encrypted input file, its key file or its .sha256 file (the .sha256 file is checked only with --verify-checksum), or a link to one of them. Decrypting there would overwrite it. Choose another output path.
 ```
 
-**Error**: `checksum file ... is empty`, `failed to load checksum` or `failed to verify checksum: invalid hex checksum`
+**Error**: `checksum file ... is empty`, `checksum file can't be read` or `failed to verify checksum: invalid hex checksum`
 ```
 Solution: The .sha256 file next to the input is empty, cannot be read, or holds more than the hex digest (a file in the `sha256sum` format, with a file name after the digest, is not accepted), so the decrypted file cannot be checked. Restore the .sha256 file, or decrypt without --verify-checksum.
 The decrypted file stays at the output path unless you use --delete-on-failure, which deletes it.

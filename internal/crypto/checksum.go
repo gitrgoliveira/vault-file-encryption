@@ -40,21 +40,26 @@ func LoadChecksum(checksumPath string) (string, error) {
 	return strings.TrimSpace(string(data)), nil
 }
 
+// ErrChecksumUnreadable means that a checksum file exists but can't be read, so
+// nothing was verified.
+var ErrChecksumUnreadable = errors.New("checksum file can't be read")
+
 // VerifyChecksumFile checks a file against the checksum file saved when it was
 // encrypted. found is false when there is no checksum file: nothing was checked,
-// and that is not an error. A checksum file that can't be read, is empty or does
-// not hold a hex digest is an error, as is a file that does not match it.
+// and that is not an error. A checksum file that can't be read is
+// ErrChecksumUnreadable. One that is empty or does not hold a hex digest is an
+// error too, as is a file that does not match it.
 func VerifyChecksumFile(filePath, checksumPath string) (found bool, err error) {
 	if _, err := os.Stat(checksumPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
-		return false, fmt.Errorf("failed to check checksum file: %w", err)
+		return false, fmt.Errorf("%w: %w", ErrChecksumUnreadable, err)
 	}
 
 	expectedChecksum, err := LoadChecksum(checksumPath)
 	if err != nil {
-		return true, err
+		return true, fmt.Errorf("%w: %w", ErrChecksumUnreadable, err)
 	}
 	if expectedChecksum == "" {
 		return true, fmt.Errorf("checksum file %s is empty", checksumPath)

@@ -50,7 +50,7 @@ func TestStrategies_LogProgressEvery20Percent(t *testing.T) {
 	client := &mockVaultClient{}
 	ctx := context.Background()
 	require.NoError(t, NewEncryptStrategy(crypto.NewEncryptor(client, cfg), log, false).Process(ctx, encrypt))
-	require.NoError(t, NewDecryptStrategy(crypto.NewDecryptor(client, cfg), log, false).Process(ctx, decrypt))
+	require.NoError(t, NewDecryptStrategy(crypto.NewDecryptor(client, cfg), log, false, false).Process(ctx, decrypt))
 	require.NoError(t, log.Sync())
 
 	want := []string{"20%", "40%", "60%", "80%", "100%"}
@@ -58,10 +58,15 @@ func TestStrategies_LogProgressEvery20Percent(t *testing.T) {
 	assert.Equal(t, want, loggedProgress(t, logPath, "Decryption progress"))
 }
 
-func TestDecryptStrategy_VerifyChecksumFailures(t *testing.T) {
+func TestDecryptStrategy_VerifyChecksumProblems(t *testing.T) {
+	// A directory exists, but can't be read as a checksum file
+	makeUnreadable := func(t *testing.T, checksumPath string) {
+		require.NoError(t, os.Mkdir(checksumPath, 0700))
+	}
 	failures := map[string]struct {
-		prepare   func(t *testing.T, checksumPath string)
-		wantError string
+		prepare    func(t *testing.T, checksumPath string)
+		failOnRead bool
+		wantError  string // empty when the file is accepted
 	}{
 		"empty": {
 			prepare: func(t *testing.T, checksumPath string) {
@@ -75,12 +80,13 @@ func TestDecryptStrategy_VerifyChecksumFailures(t *testing.T) {
 			},
 			wantError: "invalid hex checksum",
 		},
-		"unreadable": {
-			prepare: func(t *testing.T, checksumPath string) {
-				// A directory exists, but can't be read as a checksum file
-				require.NoError(t, os.Mkdir(checksumPath, 0700))
-			},
-			wantError: "failed to load checksum",
+		"unreadable, accepted by default": {
+			prepare: makeUnreadable,
+		},
+		"unreadable, set to fail": {
+			prepare:    makeUnreadable,
+			failOnRead: true,
+			wantError:  "checksum file can't be read",
 		},
 	}
 
@@ -102,7 +108,11 @@ func TestDecryptStrategy_VerifyChecksumFailures(t *testing.T) {
 			tt.prepare(t, source+".sha256")
 			decrypt := model.NewItem(model.OperationDecrypt, source+".enc", filepath.Join(dir, "out.bin"))
 			decrypt.KeyPath = encrypt.KeyPath
-			err = NewDecryptStrategy(crypto.NewDecryptor(client, cfg), log, true).Process(ctx, decrypt)
+			err = NewDecryptStrategy(crypto.NewDecryptor(client, cfg), log, true, tt.failOnRead).Process(ctx, decrypt)
+			if tt.wantError == "" {
+				require.NoError(t, err)
+				return
+			}
 			require.ErrorContains(t, err, tt.wantError)
 		})
 	}

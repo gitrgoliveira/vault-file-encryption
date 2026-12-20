@@ -53,6 +53,10 @@ decryption {
   
   # Verify SHA256 checksum after decryption (optional, default: false)
   verify_checksum = true
+
+  # Fail a file whose .sha256 file exists but can't be read, instead of logging an
+  # error and accepting the file unverified (optional, default: false)
+  fail_on_unreadable_checksum = false
 }
 
 queue {

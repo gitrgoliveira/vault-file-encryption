@@ -106,6 +106,10 @@ type DecryptionConfig struct {
 	DestDir            string `hcl:"dest_dir"`
 	SourceFileBehavior string `hcl:"source_file_behavior"`
 	VerifyChecksum     bool   `hcl:"verify_checksum,optional"`
+
+	// FailOnUnreadableChecksum makes VerifyChecksum fail a file whose checksum
+	// file exists but can't be read, instead of accepting it unverified.
+	FailOnUnreadableChecksum bool `hcl:"fail_on_unreadable_checksum,optional"`
 }
 
 // QueueConfig holds queue-related configuration

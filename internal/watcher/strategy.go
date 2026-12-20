@@ -2,6 +2,7 @@ package watcher
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -83,17 +84,19 @@ func (s *EncryptStrategy) Process(ctx context.Context, item *model.Item) error {
 
 // DecryptStrategy handles file decryption
 type DecryptStrategy struct {
-	decryptor      *crypto.Decryptor
-	logger         logger.Logger
-	verifyChecksum bool
+	decryptor                *crypto.Decryptor
+	logger                   logger.Logger
+	verifyChecksum           bool
+	failOnUnreadableChecksum bool
 }
 
 // NewDecryptStrategy creates a new decryption strategy
-func NewDecryptStrategy(dec *crypto.Decryptor, log logger.Logger, verifyChecksum bool) *DecryptStrategy {
+func NewDecryptStrategy(dec *crypto.Decryptor, log logger.Logger, verifyChecksum, failOnUnreadableChecksum bool) *DecryptStrategy {
 	return &DecryptStrategy{
-		decryptor:      dec,
-		logger:         log,
-		verifyChecksum: verifyChecksum,
+		decryptor:                dec,
+		logger:                   log,
+		verifyChecksum:           verifyChecksum,
+		failOnUnreadableChecksum: failOnUnreadableChecksum,
 	}
 }
 
@@ -130,6 +133,10 @@ func (s *DecryptStrategy) Process(ctx context.Context, item *model.Item) error {
 		checksumPath := filepath.Join(filepath.Dir(item.SourcePath), originalFile+".sha256")
 
 		found, err := crypto.VerifyChecksumFile(item.DestPath, checksumPath)
+		if errors.Is(err, crypto.ErrChecksumUnreadable) && !s.failOnUnreadableChecksum {
+			s.logger.Error("Accepting decrypted file without verification", "file", item.DestPath, "error", err)
+			return nil
+		}
 		if err != nil {
 			return err
 		}

@@ -127,7 +127,7 @@ func TestVerifyChecksumFile(t *testing.T) {
 		require.NoError(t, os.Mkdir(unreadable, 0700))
 		found, err := VerifyChecksumFile(data, unreadable)
 		assert.True(t, found)
-		assert.ErrorContains(t, err, "failed to load checksum")
+		assert.ErrorIs(t, err, ErrChecksumUnreadable)
 	})
 
 	t.Run("cannot be checked", func(t *testing.T) {
@@ -137,6 +137,6 @@ func TestVerifyChecksumFile(t *testing.T) {
 		// Not "does not exist": a file is not a directory
 		found, err := VerifyChecksumFile(data, filepath.Join(data, "data.sha256"))
 		assert.False(t, found)
-		assert.ErrorContains(t, err, "failed to check checksum file")
+		assert.ErrorIs(t, err, ErrChecksumUnreadable)
 	})
 }
