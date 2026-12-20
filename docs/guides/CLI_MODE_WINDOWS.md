@@ -279,9 +279,9 @@ For large files, progress is logged every 20%:
 - A file that was already at the output path is overwritten as soon as decryption starts, with or without the flag. If the command fails before that, for example because Vault can't be reached, the existing file isn't touched or deleted.
 - If the process is killed or interrupted, a partial file can remain even with the flag.
 - Output that isn't a regular file, such as a pipe, is never deleted.
-- If the output path is a symbolic link, the file it points to is deleted and the link stays behind, dangling.
-- `decrypt` refuses to use the encrypted input file or the key file as its output, so neither is ever emptied or deleted. With `--verify-checksum` it refuses the `.sha256` file too.
-- `--verify-checksum` needs an output file it can read back. It fails before anything is decrypted for output that isn't a regular file.
+- If the output path is a symbolic link, the file it points to is deleted and the link stays behind, dangling. The data is also emptied from any other hard link to that file.
+- `decrypt` refuses to use the encrypted input file or the key file as its output, so neither is ever emptied or deleted. With `--verify-checksum` and a `.sha256` file it refuses that file too.
+- When there is a `.sha256` file, `--verify-checksum` needs an output file it can read back. It fails before anything is decrypted for output that isn't a regular file. Without a `.sha256` file there is nothing to check and decryption goes ahead.
 - The flag applies to the `decrypt` command only. `watch` mode keeps the output of a failed decryption.
 - `watch` mode with checksum verification is as strict as `decrypt --verify-checksum`. A file without a `.sha256` file is accepted, but one whose `.sha256` file can't be read or checked, is empty or does not hold only the hex digest fails, the same as a mismatch.
 
@@ -321,9 +321,9 @@ The decrypted file stays at the output path unless you use --delete-on-failure.
 Solution: The output path is a pipe or another file that is not a regular file, or a file that can't be opened for reading. Write to a regular file, or decrypt without --verify-checksum.
 ```
 
-**Error**: `output file ... is the encrypted file`
+**Error**: `output file ... is the encrypted file`, `output file ... is the key file` or `output file ... is the checksum file`
 ```
-Solution: The output path is the input file, or a link to it. Choose another output path.
+Solution: The output path is the encrypted input file, its key file or its .sha256 file (the .sha256 file is checked only with --verify-checksum), or a link to one of them. Decrypting there would overwrite it. Choose another output path.
 ```
 
 **Error**: `checksum file ... is empty`, `failed to load checksum` or `failed to verify checksum: invalid hex checksum`

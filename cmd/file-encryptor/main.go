@@ -382,7 +382,7 @@ func checkChecksumOutput(checksumPath, outputPath string) error {
 		return fmt.Errorf("--verify-checksum needs an output file that can be read back: %w", err)
 	}
 	if os.SameFile(checksumInfo, info) {
-		return fmt.Errorf("output file %s is the checksum file", outputPath)
+		return fmt.Errorf("output file %s is the checksum file; choose another output path", outputPath)
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("--verify-checksum needs an output file that can be read back, but %s is not a regular file", outputPath)

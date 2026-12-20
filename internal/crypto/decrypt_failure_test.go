@@ -154,6 +154,23 @@ func TestDeleteOutput_SymlinkAndDevice(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestDeleteOutput_EmptiesOtherHardLinks(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	other := filepath.Join(dir, "other")
+	require.NoError(t, os.WriteFile(target, []byte("plaintext"), 0600))
+	if err := os.Link(target, other); err != nil {
+		t.Skipf("hard links are not supported here: %v", err)
+	}
+
+	require.NoError(t, DeleteOutput(target))
+
+	assert.NoFileExists(t, target)
+	content, err := os.ReadFile(other)
+	require.NoError(t, err)
+	assert.Empty(t, content, "the plaintext must not stay readable through another link")
+}
+
 func TestDeleteOutput_LeavesPipeAlone(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("needs /proc/self/fd, where a pipe is a link to pipe:[N]")
