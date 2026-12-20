@@ -93,7 +93,7 @@ func TestDecryptStrategy_VerifyChecksumProblems(t *testing.T) {
 	for name, tt := range failures {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			log, err := logger.New("info", filepath.Join(dir, "test.log"))
+			log, err := logger.New("error", os.DevNull) // no file to keep open, which Windows could not remove
 			require.NoError(t, err)
 
 			source := filepath.Join(dir, "data.bin")

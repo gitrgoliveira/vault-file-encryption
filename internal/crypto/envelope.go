@@ -219,7 +219,8 @@ func DeleteOutput(path string) error {
 	return nil
 }
 
-// truncateOutput empties a file that has no path of its own to remove.
+// truncateOutput empties the file at path, so its data is gone from every hard
+// link and from a /dev/fd path that can't be removed.
 func truncateOutput(path string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY, 0) // #nosec G304 - the output path chosen by the user
 	if err != nil {
