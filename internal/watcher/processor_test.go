@@ -127,16 +127,17 @@ func TestProcessor_UpdateConfig(t *testing.T) {
 			CalculateChecksum:  true,
 		},
 		Decryption: &config.DecryptionConfig{
-			SourceFileBehavior: "delete",
-			VerifyChecksum:     true,
+			SourceFileBehavior:       "delete",
+			VerifyChecksum:           true,
+			FailOnUnreadableChecksum: true,
 		},
 	}
 
 	processor.UpdateConfig(newAppCfg)
 
-	// The UpdateConfig should not error and should update internal state
-	// We can't easily verify internal state changes without exposing more internals
-	// so we just ensure the method completes successfully
+	decrypt := processor.decryptStrategy.(*DecryptStrategy)
+	assert.True(t, decrypt.verifyChecksum)
+	assert.True(t, decrypt.failOnUnreadableChecksum)
 }
 
 func TestProcessor_EncryptFile(t *testing.T) {

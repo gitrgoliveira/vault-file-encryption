@@ -41,6 +41,7 @@ type ProcessorConfig struct {
 	DecryptFailedDir          string
 	DecryptDLQDir             string
 	VerifyChecksum            bool
+	FailOnUnreadableChecksum  bool
 }
 
 // NewProcessor creates a new file processor
@@ -75,7 +76,7 @@ func NewProcessor(
 
 	// Create strategies
 	encryptStrategy := NewEncryptStrategy(enc, log, cfg.CalculateChecksum)
-	decryptStrategy := NewDecryptStrategy(dec, log, cfg.VerifyChecksum)
+	decryptStrategy := NewDecryptStrategy(dec, log, cfg.VerifyChecksum, cfg.FailOnUnreadableChecksum)
 
 	return &Processor{
 		queue:              q,
@@ -103,6 +104,7 @@ func (p *Processor) UpdateConfig(cfg *config.Config) {
 		DecryptFailedDir:          cfg.FailedDir("decrypt"),
 		DecryptDLQDir:             cfg.DLQDir("decrypt"),
 		VerifyChecksum:            cfg.Decryption.VerifyChecksum,
+		FailOnUnreadableChecksum:  cfg.Decryption.FailOnUnreadableChecksum,
 	}
 
 	// Update encryption file handler
@@ -133,9 +135,10 @@ func (p *Processor) UpdateConfig(cfg *config.Config) {
 
 	if decryptStrategy, ok := p.decryptStrategy.(*DecryptStrategy); ok {
 		p.decryptStrategy = &DecryptStrategy{
-			decryptor:      decryptStrategy.decryptor,
-			logger:         p.logger,
-			verifyChecksum: newCfg.VerifyChecksum,
+			decryptor:                decryptStrategy.decryptor,
+			logger:                   p.logger,
+			verifyChecksum:           newCfg.VerifyChecksum,
+			failOnUnreadableChecksum: newCfg.FailOnUnreadableChecksum,
 		}
 	}
 }

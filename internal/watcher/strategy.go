@@ -2,6 +2,7 @@ package watcher
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -83,17 +84,19 @@ func (s *EncryptStrategy) Process(ctx context.Context, item *model.Item) error {
 
 // DecryptStrategy handles file decryption
 type DecryptStrategy struct {
-	decryptor      *crypto.Decryptor
-	logger         logger.Logger
-	verifyChecksum bool
+	decryptor                *crypto.Decryptor
+	logger                   logger.Logger
+	verifyChecksum           bool
+	failOnUnreadableChecksum bool
 }
 
 // NewDecryptStrategy creates a new decryption strategy
-func NewDecryptStrategy(dec *crypto.Decryptor, log logger.Logger, verifyChecksum bool) *DecryptStrategy {
+func NewDecryptStrategy(dec *crypto.Decryptor, log logger.Logger, verifyChecksum, failOnUnreadableChecksum bool) *DecryptStrategy {
 	return &DecryptStrategy{
-		decryptor:      dec,
-		logger:         log,
-		verifyChecksum: verifyChecksum,
+		decryptor:                dec,
+		logger:                   log,
+		verifyChecksum:           verifyChecksum,
+		failOnUnreadableChecksum: failOnUnreadableChecksum,
 	}
 }
 
@@ -129,20 +132,16 @@ func (s *DecryptStrategy) Process(ctx context.Context, item *model.Item) error {
 		originalFile = originalFile[:len(originalFile)-4] // Remove ".enc"
 		checksumPath := filepath.Join(filepath.Dir(item.SourcePath), originalFile+".sha256")
 
-		if _, err := os.Stat(checksumPath); err == nil {
-			expectedChecksum, err := crypto.LoadChecksum(checksumPath)
-			if err != nil {
-				s.logger.Error("Failed to load checksum for verification", "error", err)
-			} else {
-				valid, err := crypto.VerifyChecksum(item.DestPath, expectedChecksum)
-				if err != nil {
-					return fmt.Errorf("failed to verify checksum: %w", err)
-				}
-				if !valid {
-					return fmt.Errorf("checksum verification failed")
-				}
-				s.logger.Info("Checksum verified", "file", item.DestPath, "checksum_file", checksumPath)
-			}
+		found, err := crypto.VerifyChecksumFile(item.DestPath, checksumPath)
+		if errors.Is(err, crypto.ErrChecksumUnreadable) && !s.failOnUnreadableChecksum {
+			s.logger.Error("Accepting decrypted file without verification", "file", item.DestPath, "error", err)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if found {
+			s.logger.Info("Checksum verified", "file", item.DestPath, "checksum_file", checksumPath)
 		} else {
 			s.logger.Info("Checksum file not found, skipping verification", "checksum_file", checksumPath)
 		}

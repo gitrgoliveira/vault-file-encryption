@@ -208,11 +208,11 @@ ERROR: invalid chunk_size: must be between 64KB and 10MB, got 16MB
 Progress is logged at 20% intervals regardless of chunk size:
 
 ```
-INFO Encryption progress file=large.bin progress=20%
-INFO Encryption progress file=large.bin progress=40%
-INFO Encryption progress file=large.bin progress=60%
-INFO Encryption progress file=large.bin progress=80%
-INFO Encryption progress file=large.bin progress=100%
+time=2025-11-05T10:30:46.000Z level=INFO msg="Encryption progress" file=large.bin progress=20%
+time=2025-11-05T10:30:47.000Z level=INFO msg="Encryption progress" file=large.bin progress=40%
+time=2025-11-05T10:30:48.000Z level=INFO msg="Encryption progress" file=large.bin progress=60%
+time=2025-11-05T10:30:49.000Z level=INFO msg="Encryption progress" file=large.bin progress=80%
+time=2025-11-05T10:30:50.000Z level=INFO msg="Encryption progress" file=large.bin progress=100%
 ```
 
 With larger chunk sizes, you'll see fewer progress updates for small files.

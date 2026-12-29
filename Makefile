@@ -25,6 +25,7 @@ build-linux:
 	@mkdir -p bin
 	# cgo off, so that the binary is static and also runs without glibc (Alpine)
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath ${LDFLAGS} -o bin/${BINARY_NAME}-linux-amd64 ./cmd/file-encryptor
+	@go version -m bin/${BINARY_NAME}-linux-amd64 | grep -q 'CGO_ENABLED=0' || { echo "error: the Linux binary is not static"; exit 1; }
 
 build-darwin:
 	@echo "Building for macOS..."
